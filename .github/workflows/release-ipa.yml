@@ -3,7 +3,7 @@ name: Build & Release iOS IPA
 on:
   push:
     tags:
-      - 'v*'
+      - 'v[2-9].*'
   workflow_dispatch:
     inputs:
       tag_name:

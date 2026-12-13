@@ -165,3 +165,14 @@ rm -rf Payload
 ```
 
 > **無損保留舊資料提醒**：更新安裝新版 `PostLedger.ipa` 時，**請勿刪除手機或平板上原本的舊版 App**，維持相同的 Bundle Identifier 直接覆蓋安裝，即可完整保留既有的郵局餘額、現金帳目與發票紀錄。
+
+---
+
+## 📜 版本演進紀錄（Releases）
+
+| 版本 | 開發階段 | 說明文件 | 備註 |
+| :--- | :--- | :--- | :--- |
+| **`ver1.0.0`** | 第 1 ＋ 第 2 階段 | [ver1.0.0 開發紀錄](docs/releases/ver1.0.0/README.md) | 初版雙獨立錢包、行動郵局捷徑、載具發票、交通季報、Xcode 27 實機編譯修正與 App Icon |
+| **`ver1.0.1b`** | 第 3 階段 | [ver1.0.1b 開發紀錄](docs/releases/ver1.0.1b/README.md) | 總資產看板、多銀行無損遷移、悠遊卡模組、三鐵輕軌拆分、跨行手續費、開機動畫、分月明細、主題調色盤與開發者模式 |
+| **`ver1.0.1c`** | 第 4 階段 | [ver1.0.1c 開發紀錄](docs/releases/ver1.0.1c/README.md) | 3 款隨機電子票證封面、QR 按鈕修復、獨立開發者模式頁、主頁精簡單卡 ＋ 票證總覽頁 |
+| **`ver1.0.1d` (`v2.0.0-beta`)** | 第 5 階段（最新） | 本頁 README | 銀行餘額隱私眼睛開關、主頁銀行齒輪切換、GitHub Actions 雲端自動打包（見 [Releases](https://github.com/Weijie0418subact/PostLedger/releases)） |
