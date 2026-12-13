@@ -1,0 +1,1041 @@
+import SwiftData
+import SwiftUI
+import UIKit
+
+struct DashboardView: View {
+    @Environment(\.modelContext) private var modelContext
+    @Environment(ThemeManager.self) private var themeManager
+
+    @Query(sort: \WalletAccount.createdAt)
+    private var wallets: [WalletAccount]
+
+    @Query(sort: \TransitCard.sortOrder)
+    private var transitCards: [TransitCard]
+
+    @Query(sort: \TransactionRecord.date, order: .reverse)
+    private var transactions: [TransactionRecord]
+
+    @Query(sort: \CategoryItem.sortOrder)
+    private var categories: [CategoryItem]
+
+    @State private var editorDraft: NewTransactionTarget?
+    @State private var editingTransaction: TransactionRecord?
+    @State private var reconcilingWallet: WalletAccount?
+    @State private var initialBalanceWallet: WalletAccount?
+    @State private var initialBalanceText: String = ""
+    @State private var showTransferSheet = false
+
+    private var activeBanks: [WalletAccount] {
+        wallets
+            .filter { $0.walletType == .bank && $0.showsOnDashboard }
+            .sorted { ($0.orderIndex, $0.createdAt) < ($1.orderIndex, $1.createdAt) }
+    }
+
+    private var cashWallet: WalletAccount? {
+        wallets.first(where: { $0.walletType == .cash })
+    }
+
+    private var activeWallets: [WalletAccount] {
+        activeBanks + (cashWallet.map { [$0] } ?? [])
+    }
+
+    private var pendingReviewRecords: [TransactionRecord] {
+        transactions.filter(\.needsReview)
+    }
+
+    private var todayTransactions: [TransactionRecord] {
+        transactions.filter { Calendar.current.isDateInToday($0.date) }
+    }
+
+    private var totalAssetsSummary: TotalAssetsSummary {
+        WalletBalanceService.totalAssets(
+            wallets: wallets,
+            transitCards: transitCards,
+            transactions: transactions
+        )
+    }
+
+    private var topTransitCard: TransitCard? {
+        transitCards.max { lhs, rhs in
+            if lhs.balance == rhs.balance {
+                return lhs.sortOrder > rhs.sortOrder
+            }
+            return lhs.balance < rhs.balance
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 16) {
+                    // 1. 總資產 Hero Card (最上方)
+                    totalAssetsCard
+
+                    if !pendingReviewRecords.isEmpty {
+                        pendingReviewBanner
+                    }
+
+                    // 2. 銀行錢包區塊 (預設無，在設定新增後或既有郵局帳戶才會顯示)
+                    ForEach(activeBanks) { bank in
+                        walletCard(for: bank, accent: themeManager.bankCardColor)
+                    }
+
+                    // 3. 現金錢包卡片
+                    if let cashWallet {
+                        walletCard(for: cashWallet, accent: themeManager.cashCardColor)
+                    }
+
+                    // 4. 悠遊卡／電子票證區塊 (放在現金下方，於設定新增後才顯示)
+                    if !transitCards.isEmpty {
+                        transitCardsSection
+                    }
+
+                    // 5. 兩錢包互轉（至少有一個銀行帳戶時顯示）
+                    if !activeBanks.isEmpty {
+                        transferCard
+                    }
+
+                    // 6. 今日消費與異動
+                    todaySection
+                }
+                .padding()
+            }
+            .background(Color(.systemGroupedBackground))
+            .navigationTitle("郵袋記帳")
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        if let cashWallet {
+                            Button {
+                                editorDraft = NewTransactionTarget(wallet: cashWallet)
+                            } label: {
+                                Label("記一筆「\(cashWallet.name)」", systemImage: "banknote")
+                            }
+                        }
+                        ForEach(activeBanks) { bank in
+                            Button {
+                                editorDraft = NewTransactionTarget(wallet: bank)
+                            } label: {
+                                Label("記一筆「\(bank.name)」", systemImage: "building.columns")
+                            }
+                        }
+                        if !activeBanks.isEmpty {
+                            Divider()
+                            Button {
+                                showTransferSheet = true
+                            } label: {
+                                Label("提款／錢包互轉", systemImage: "arrow.left.arrow.right")
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "plus.circle.fill")
+                            .font(.title3)
+                            .foregroundStyle(themeManager.buttonColor)
+                    }
+                }
+            }
+            .sheet(item: $editorDraft) { target in
+                TransactionEditorView(initialWalletAccount: target.wallet)
+            }
+            .sheet(item: $editingTransaction) { record in
+                TransactionEditorView(existingTransaction: record)
+            }
+            .sheet(item: $reconcilingWallet) { wallet in
+                ReconciliationSheet(
+                    wallet: wallet,
+                    currentBookBalance: WalletBalanceService.balance(
+                        for: wallet,
+                        transactions: transactions,
+                        allWallets: wallets
+                    )
+                )
+            }
+            .sheet(isPresented: $showTransferSheet) {
+                WalletTransferSheet(availableWallets: activeWallets)
+            }
+            .alert("設定初始餘額", isPresented: Binding(
+                get: { initialBalanceWallet != nil },
+                set: { if !$0 { initialBalanceWallet = nil } }
+            )) {
+                TextField("目前起始餘額（元）", text: $initialBalanceText)
+                    .keyboardType(.decimalPad)
+                Button("取消", role: .cancel) { initialBalanceWallet = nil }
+                Button("儲存") {
+                    if let wallet = initialBalanceWallet,
+                       let value = Double(initialBalanceText.replacingOccurrences(of: ",", with: "")) {
+                        wallet.initialBalance = value
+                        try? modelContext.save()
+                    }
+                    initialBalanceWallet = nil
+                }
+            } message: {
+                Text("設定「\(initialBalanceWallet?.name ?? "")」開始使用本 App 時的基準餘額。")
+            }
+        }
+    }
+
+    private var totalAssetsCard: some View {
+        let summary = totalAssetsSummary
+
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Label("總資產", systemImage: "chart.line.uptrend.xyaxis.circle.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.92))
+                Spacer()
+                Text("含 \(activeBanks.count) 銀行・現金・\(transitCards.count) 票證")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.white.opacity(0.8))
+            }
+
+            Text(CurrencyFormatter.format(summary.total))
+                .font(.system(size: 34, weight: .bold, design: .rounded))
+                .foregroundStyle(.white)
+                .contentTransition(.numericText())
+
+            HStack(spacing: 12) {
+                assetMiniColumn(title: "銀行合計", value: summary.bankTotal)
+                Divider()
+                    .background(Color.white.opacity(0.3))
+                    .frame(height: 26)
+                assetMiniColumn(title: "現金餘額", value: summary.cashTotal)
+                Divider()
+                    .background(Color.white.opacity(0.3))
+                    .frame(height: 26)
+                assetMiniColumn(title: "電子票證", value: summary.transitTotal)
+            }
+        }
+        .padding()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            LinearGradient(
+                colors: [themeManager.primaryColor, themeManager.primaryColor.opacity(0.78)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 20))
+        .shadow(color: themeManager.primaryColor.opacity(0.22), radius: 10, y: 4)
+    }
+
+    private func assetMiniColumn(title: String, value: Double) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(.white.opacity(0.8))
+            Text(CurrencyFormatter.format(value))
+                .font(.caption.weight(.bold).monospacedDigit())
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var pendingReviewBanner: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("有 \(pendingReviewRecords.count) 筆行動郵局通知待確認分類", systemImage: "bell.badge.fill")
+                    .font(.subheadline.bold())
+                    .foregroundStyle(.orange)
+                Spacer()
+            }
+            if let first = pendingReviewRecords.first {
+                Button {
+                    editingTransaction = first
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(first.merchant) ・ \(first.categoryName)")
+                                .font(.subheadline.weight(.medium))
+                            Text(first.rawNotificationText ?? first.note)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                        Text(CurrencyFormatter.format(first.signedImpact, showSign: true))
+                            .font(.subheadline.bold())
+                        Image(systemName: "chevron.right")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(10)
+                    .background(Color(.secondarySystemGroupedBackground))
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding()
+        .background(Color.orange.opacity(0.12))
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func walletCard(for wallet: WalletAccount, accent: Color) -> some View {
+        let stats = WalletBalanceService.summary(
+            for: wallet,
+            transactions: transactions,
+            allWallets: wallets
+        )
+
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Label(wallet.name, systemImage: wallet.walletType.iconName)
+                    .font(.headline)
+                    .foregroundStyle(accent)
+                Spacer()
+                if wallet.walletType == .bank {
+                    Text(wallet.receivesPostShortcut ? "捷徑預設＋手動" : "銀行帳戶")
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(accent.opacity(0.12))
+                        .foregroundStyle(accent)
+                        .clipShape(Capsule())
+                } else {
+                    Text("獨立現金袋")
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(accent.opacity(0.12))
+                        .foregroundStyle(accent)
+                        .clipShape(Capsule())
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("目前帳面餘額")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text(CurrencyFormatter.format(stats.currentBalance))
+                    .font(.system(size: 30, weight: .bold, design: .rounded))
+                    .contentTransition(.numericText())
+            }
+
+            HStack(spacing: 16) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("本月收入")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Text(CurrencyFormatter.format(stats.monthlyIncome))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.green)
+                }
+                Divider().frame(height: 26)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("本月支出")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Text(CurrencyFormatter.format(stats.monthlyExpense))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.red)
+                }
+                Divider().frame(height: 26)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("累計校正")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Text(CurrencyFormatter.format(stats.totalReconciliationAdjustment, showSign: true))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            if let lastReconciled = wallet.lastReconciledAt {
+                Text("上次校正回歸：\(lastReconciled.formatted(date: .abbreviated, time: .shortened))")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+
+            HStack(spacing: 10) {
+                Button {
+                    editorDraft = NewTransactionTarget(wallet: wallet)
+                } label: {
+                    Label("記一筆", systemImage: "plus")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 9)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(themeManager.useCustomButtonColor ? themeManager.buttonColor : accent)
+
+                Button {
+                    reconcilingWallet = wallet
+                } label: {
+                    Label("校正回歸", systemImage: "slider.horizontal.3")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 9)
+                }
+                .buttonStyle(.bordered)
+                .tint(themeManager.useCustomButtonColor ? themeManager.buttonColor : accent)
+
+                Button {
+                    initialBalanceText = String(format: "%.0f", wallet.initialBalance)
+                    initialBalanceWallet = wallet
+                } label: {
+                    Image(systemName: "gearshape")
+                        .font(.subheadline)
+                        .padding(.vertical, 9)
+                        .padding(.horizontal, 6)
+                }
+                .buttonStyle(.bordered)
+                .tint(accent)
+                .accessibilityLabel("設定初始餘額")
+            }
+        }
+        .padding()
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 18))
+        .shadow(color: .black.opacity(0.04), radius: 8, y: 2)
+    }
+
+    private var transitCardsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("悠遊卡／電子票證", systemImage: "creditcard.and.123")
+                    .font(.headline)
+                Spacer()
+                Text("共 \(transitCards.count) 張・合計 \(CurrencyFormatter.format(totalAssetsSummary.transitTotal))")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+
+            if let topCard = topTransitCard {
+                NavigationLink {
+                    TransitCardsOverviewView()
+                } label: {
+                    DashboardTopTransitCardView(
+                        card: topCard,
+                        totalCardsCount: transitCards.count
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var transferCard: some View {
+        Button {
+            showTransferSheet = true
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "arrow.left.arrow.right.circle.fill")
+                    .font(.title2)
+                    .foregroundStyle(themeManager.buttonColor)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("提款／錢包互轉")
+                        .font(.subheadline.weight(.semibold))
+                    Text("同步扣款與入帳，支援自訂或免收跨行手續費（預設 NT$ 5）")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption)
+                    .foregroundStyle(themeManager.arrowColor)
+            }
+            .padding()
+            .background(Color(.secondarySystemGroupedBackground))
+            .clipShape(RoundedRectangle(cornerRadius: 16))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var todaySection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("今日消費與異動")
+                    .font(.headline)
+                Spacer()
+                Text("\(todayTransactions.count) 筆")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            if todayTransactions.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "moon.zzz")
+                        .font(.title2)
+                        .foregroundStyle(.secondary)
+                    Text("今天尚未新增任何紀錄")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Text("每晚 21:00 會推播提醒您核對本日消費")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 24)
+                .background(Color(.secondarySystemGroupedBackground))
+                .clipShape(RoundedRectangle(cornerRadius: 16))
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(todayTransactions) { record in
+                        Button {
+                            editingTransaction = record
+                        } label: {
+                            TransactionRowView(record: record)
+                                .padding(.horizontal)
+                                .padding(.vertical, 10)
+                        }
+                        .buttonStyle(.plain)
+                        if record.id != todayTransactions.last?.id {
+                            Divider().padding(.leading, 56)
+                        }
+                    }
+                }
+                .background(Color(.secondarySystemGroupedBackground))
+                .clipShape(RoundedRectangle(cornerRadius: 16))
+            }
+        }
+    }
+}
+
+private struct NewTransactionTarget: Identifiable {
+    var id: UUID { wallet.id }
+    let wallet: WalletAccount
+}
+
+struct TransitCardArtworkView: View {
+    let customImageData: Data?
+    var presetStyle: TransitCardPresetStyle = .oceanMetro
+
+    var body: some View {
+        Group {
+            if let data = customImageData, let uiImage = UIImage(data: data) {
+                Image(uiImage: uiImage)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                Image(presetStyle.assetName)
+                    .resizable()
+                    .scaledToFill()
+            }
+        }
+    }
+}
+
+private struct DashboardTopTransitCardView: View {
+    let card: TransitCard
+    let totalCardsCount: Int
+
+    var body: some View {
+        ZStack {
+            TransitCardArtworkView(
+                customImageData: card.customCardImageData,
+                presetStyle: card.presetStyle
+            )
+            .frame(maxWidth: .infinity)
+            .frame(height: 156)
+            .clipped()
+
+            LinearGradient(
+                colors: [.black.opacity(0.18), .black.opacity(0.32), .black.opacity(0.78)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+
+            VStack {
+                HStack {
+                    if totalCardsCount > 1 {
+                        Label("餘額最高", systemImage: "crown.fill")
+                            .font(.caption2.bold())
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(.ultraThinMaterial)
+                            .foregroundStyle(.white)
+                            .clipShape(Capsule())
+                    }
+                    Spacer()
+                }
+
+                Spacer()
+
+                HStack(alignment: .bottom) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(card.name)
+                            .font(.headline)
+                            .foregroundStyle(.white)
+                        if !card.cardNote.isEmpty {
+                            Text(card.cardNote)
+                                .font(.caption2)
+                                .foregroundStyle(.white.opacity(0.85))
+                        }
+                        Text(CurrencyFormatter.format(card.balance))
+                            .font(.system(size: 26, weight: .bold, design: .rounded))
+                            .foregroundStyle(.white)
+                            .contentTransition(.numericText())
+                    }
+
+                    Spacer()
+
+                    HStack(spacing: 4) {
+                        Text(totalCardsCount > 1 ? "查看全部 \(totalCardsCount) 張" : "管理與更新")
+                        Image(systemName: "chevron.right")
+                    }
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(.ultraThinMaterial)
+                    .foregroundStyle(.white)
+                    .clipShape(Capsule())
+                }
+            }
+            .padding(14)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .shadow(color: .black.opacity(0.10), radius: 8, y: 3)
+    }
+}
+
+/// Dedicated overview page showing all electronic transit cards when tapping the top card on Dashboard.
+struct TransitCardsOverviewView: View {
+    @Environment(ThemeManager.self) private var themeManager
+
+    @Query(sort: \TransitCard.sortOrder)
+    private var transitCards: [TransitCard]
+
+    @State private var balanceEditingCard: TransitCard?
+    @State private var artworkEditingCard: TransitCard?
+    @State private var showAddSheet = false
+
+    private var sortedCards: [TransitCard] {
+        transitCards.sorted { lhs, rhs in
+            if lhs.balance == rhs.balance {
+                return lhs.sortOrder < rhs.sortOrder
+            }
+            return lhs.balance > rhs.balance
+        }
+    }
+
+    private var totalBalance: Double {
+        transitCards.reduce(0.0) { $0 + $1.balance }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Label("電子票證總餘額", systemImage: "creditcard.and.123")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white.opacity(0.9))
+                        Spacer()
+                        Text("共 \(transitCards.count) 張")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white.opacity(0.85))
+                    }
+
+                    Text(CurrencyFormatter.format(totalBalance))
+                        .font(.system(size: 32, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                        .contentTransition(.numericText())
+                }
+                .padding()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    LinearGradient(
+                        colors: [themeManager.primaryColor, themeManager.primaryColor.opacity(0.78)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 18))
+
+                if sortedCards.isEmpty {
+                    ContentUnavailableView(
+                        "尚未新增電子票證",
+                        systemImage: "creditcard.and.123",
+                        description: Text("點擊右上角「＋」新增悠遊卡、一卡通等票證。")
+                    )
+                    .padding(.top, 24)
+                } else {
+                    ForEach(sortedCards) { card in
+                        TransitCardOverviewRow(
+                            card: card,
+                            onUpdateBalance: { balanceEditingCard = card },
+                            onEditCard: { artworkEditingCard = card }
+                        )
+                    }
+                }
+            }
+            .padding()
+        }
+        .background(Color(.systemGroupedBackground))
+        .navigationTitle("電子票證總覽")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    showAddSheet = true
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .tint(themeManager.buttonColor)
+            }
+        }
+        .sheet(item: $balanceEditingCard) { card in
+            TransitCardBalanceSheet(card: card)
+        }
+        .sheet(item: $artworkEditingCard) { card in
+            TransitCardEditorSheet(existingCard: card, nextSortOrder: card.sortOrder)
+        }
+        .sheet(isPresented: $showAddSheet) {
+            TransitCardEditorSheet(existingCard: nil, nextSortOrder: (transitCards.map(\.sortOrder).max() ?? -1) + 1)
+        }
+    }
+}
+
+private struct TransitCardOverviewRow: View {
+    let card: TransitCard
+    let onUpdateBalance: () -> Void
+    let onEditCard: () -> Void
+
+    var body: some View {
+        ZStack(alignment: .bottomLeading) {
+            TransitCardArtworkView(
+                customImageData: card.customCardImageData,
+                presetStyle: card.presetStyle
+            )
+            .frame(maxWidth: .infinity)
+            .frame(height: 164)
+            .clipped()
+
+            LinearGradient(
+                colors: [.clear, .black.opacity(0.38), .black.opacity(0.80)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+
+            HStack(alignment: .bottom) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(card.name)
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                    if !card.cardNote.isEmpty {
+                        Text(card.cardNote)
+                            .font(.caption2)
+                            .foregroundStyle(.white.opacity(0.85))
+                    }
+                    Text(CurrencyFormatter.format(card.balance))
+                        .font(.system(size: 26, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                        .contentTransition(.numericText())
+                }
+
+                Spacer()
+
+                HStack(spacing: 8) {
+                    Button(action: onEditCard) {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.caption.weight(.semibold))
+                            .padding(9)
+                            .background(.ultraThinMaterial)
+                            .foregroundStyle(.white)
+                            .clipShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("編輯卡面與資訊")
+
+                    Button(action: onUpdateBalance) {
+                        Label("更新餘額", systemImage: "pencil.and.outline")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(.ultraThinMaterial)
+                            .foregroundStyle(.white)
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(14)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .shadow(color: .black.opacity(0.10), radius: 8, y: 3)
+    }
+}
+
+/// Quick manual balance editor for a TransitCard (direct balance edit or +100 / +500 / custom delta).
+private struct TransitCardBalanceSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var modelContext
+    @Environment(ThemeManager.self) private var themeManager
+
+    let card: TransitCard
+
+    @State private var balanceText: String
+    @State private var deltaText: String = ""
+
+    init(card: TransitCard) {
+        self.card = card
+        _balanceText = State(initialValue: String(format: "%.0f", card.balance))
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("卡片資訊") {
+                    LabeledContent("票證名稱", value: card.name)
+                    if !card.cardNote.isEmpty {
+                        LabeledContent("卡號／備註", value: card.cardNote)
+                    }
+                    LabeledContent("目前餘額", value: CurrencyFormatter.format(card.balance))
+                }
+
+                Section("直接設定最新餘額") {
+                    HStack {
+                        Text("實際餘額 (NT$)")
+                        TextField("0", text: $balanceText)
+                            .keyboardType(.numbersAndPunctuation)
+                            .multilineTextAlignment(.trailing)
+                            .font(.title3.bold())
+                    }
+                }
+
+                Section("快速加值／扣款（即時套用至上方欄位）") {
+                    HStack(spacing: 10) {
+                        quickDeltaButton("+100", delta: 100)
+                        quickDeltaButton("+500", delta: 500)
+                        quickDeltaButton("-30", delta: -30)
+                        quickDeltaButton("-50", delta: -50)
+                    }
+                    HStack {
+                        TextField("自訂增減金額（例如 200 或 -35）", text: $deltaText)
+                            .keyboardType(.numbersAndPunctuation)
+                        Button("套用") {
+                            if let delta = Double(deltaText.replacingOccurrences(of: ",", with: "")) {
+                                applyDelta(delta)
+                                deltaText = ""
+                            }
+                        }
+                        .tint(themeManager.buttonColor)
+                        .disabled(Double(deltaText.replacingOccurrences(of: ",", with: "")) == nil)
+                    }
+                }
+            }
+            .navigationTitle("更新電子票證餘額")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("儲存") {
+                        if let val = Double(balanceText.replacingOccurrences(of: ",", with: "")) {
+                            card.balance = val
+                            card.updatedAt = .now
+                            try? modelContext.save()
+                        }
+                        dismiss()
+                    }
+                    .tint(themeManager.buttonColor)
+                    .disabled(Double(balanceText.replacingOccurrences(of: ",", with: "")) == nil)
+                }
+            }
+        }
+    }
+
+    private func quickDeltaButton(_ title: String, delta: Double) -> some View {
+        Button(title) {
+            applyDelta(delta)
+        }
+        .buttonStyle(.bordered)
+        .tint(delta >= 0 ? themeManager.buttonColor : .orange)
+        .frame(maxWidth: .infinity)
+    }
+
+    private func applyDelta(_ delta: Double) {
+        let base = Double(balanceText.replacingOccurrences(of: ",", with: "")) ?? card.balance
+        balanceText = String(format: "%.0f", base + delta)
+    }
+}
+
+/// Helper sheet to log an ATM withdrawal or bank-to-cash / bank-to-bank transfer with optional interbank fee.
+private struct WalletTransferSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var modelContext
+    @Environment(ThemeManager.self) private var themeManager
+
+    let availableWallets: [WalletAccount]
+
+    @State private var fromWalletID: UUID?
+    @State private var toWalletID: UUID?
+    @State private var amountText: String = ""
+    @State private var useInterbankFee: Bool = true
+    @State private var feeText: String = "5"
+    @State private var date: Date = .now
+    @State private var note: String = "ATM 提款領現"
+
+    private var fromWallet: WalletAccount? {
+        availableWallets.first(where: { $0.id == fromWalletID }) ?? availableWallets.first
+    }
+
+    private var targetCandidates: [WalletAccount] {
+        availableWallets.filter { $0.id != fromWallet?.id }
+    }
+
+    private var toWallet: WalletAccount? {
+        targetCandidates.first(where: { $0.id == toWalletID }) ?? targetCandidates.first
+    }
+
+    private var parsedAmount: Double {
+        Double(amountText.replacingOccurrences(of: ",", with: "")) ?? 0
+    }
+
+    private var parsedFee: Double {
+        guard useInterbankFee else { return 0 }
+        return max(0, Double(feeText.replacingOccurrences(of: ",", with: "")) ?? 0)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("互轉方向（各自獨立入帳／扣款）") {
+                    Picker("轉出錢包", selection: $fromWalletID) {
+                        ForEach(availableWallets) { wallet in
+                            Text(wallet.name).tag(UUID?.some(wallet.id))
+                        }
+                    }
+
+                    Picker("轉入錢包", selection: $toWalletID) {
+                        ForEach(targetCandidates) { wallet in
+                            Text(wallet.name).tag(UUID?.some(wallet.id))
+                        }
+                    }
+                }
+
+                Section("金額與日期") {
+                    TextField("轉出／提領金額（元）", text: $amountText)
+                        .keyboardType(.decimalPad)
+                    DatePicker("日期時間", selection: $date)
+                    TextField("備註", text: $note)
+                }
+
+                Section {
+                    Toggle("跨行提款／轉帳（收取手續費）", isOn: $useInterbankFee)
+                        .tint(themeManager.buttonColor)
+
+                    if useInterbankFee {
+                        HStack {
+                            Text("跨行手續費 (NT$)")
+                            TextField("5", text: $feeText)
+                                .keyboardType(.decimalPad)
+                                .multilineTextAlignment(.trailing)
+                                .fontWeight(.semibold)
+                        }
+                    }
+                } header: {
+                    Text("跨行手續費設定")
+                } footer: {
+                    if useInterbankFee && parsedFee > 0, let fromName = fromWallet?.name {
+                        Text("確認後將從「\(fromName)」扣除本金 \(CurrencyFormatter.format(parsedAmount))，並額外記錄一筆「手續費／稅金」\(CurrencyFormatter.format(parsedFee))。")
+                    } else {
+                        Text("若非跨行交易（例如本行提款或免手續費），取消勾選上方開關即可不計手續費。")
+                    }
+                }
+            }
+            .navigationTitle("錢包互轉")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("確認互轉") {
+                        saveTransfer()
+                    }
+                    .tint(themeManager.buttonColor)
+                    .disabled(parsedAmount <= 0 || fromWallet == nil || toWallet == nil)
+                }
+            }
+            .onAppear {
+                if fromWalletID == nil {
+                    fromWalletID = availableWallets.first(where: { $0.walletType == .bank })?.id ?? availableWallets.first?.id
+                }
+                syncDefaultTargetAndNote()
+            }
+            .onChange(of: fromWalletID) { _, _ in
+                syncDefaultTargetAndNote()
+            }
+        }
+    }
+
+    private func syncDefaultTargetAndNote() {
+        guard let from = fromWallet else { return }
+        if toWalletID == nil || toWalletID == from.id {
+            if from.walletType == .bank {
+                toWalletID = availableWallets.first(where: { $0.walletType == .cash })?.id
+                    ?? availableWallets.first(where: { $0.id != from.id })?.id
+            } else {
+                toWalletID = availableWallets.first(where: { $0.id != from.id })?.id
+            }
+        }
+        if from.walletType == .cash {
+            useInterbankFee = false
+            note = "現金存入銀行"
+        } else if toWallet?.walletType == .cash {
+            note = "ATM 提款領現"
+        } else {
+            note = "銀行帳戶互轉"
+        }
+    }
+
+    private func saveTransfer() {
+        guard let from = fromWallet, let to = toWallet, parsedAmount > 0 else { return }
+
+        let outRecord = TransactionRecord(
+            walletType: from.walletType,
+            kind: .expense,
+            amount: parsedAmount,
+            date: date,
+            categoryName: "其他支出",
+            categoryIcon: "arrow.up.right.circle.fill",
+            isTransport: false,
+            note: "轉至\(to.name)：\(note)",
+            merchant: "錢包互轉",
+            source: .manual,
+            walletAccountID: from.id,
+            walletNameSnapshot: from.name
+        )
+        let inRecord = TransactionRecord(
+            walletType: to.walletType,
+            kind: .income,
+            amount: parsedAmount,
+            date: date,
+            categoryName: "其他收入",
+            categoryIcon: "arrow.down.left.circle.fill",
+            isTransport: false,
+            note: "來自\(from.name)：\(note)",
+            merchant: "錢包互轉",
+            source: .manual,
+            walletAccountID: to.id,
+            walletNameSnapshot: to.name
+        )
+        modelContext.insert(outRecord)
+        modelContext.insert(inRecord)
+
+        if useInterbankFee && parsedFee > 0 {
+            let feeRecord = TransactionRecord(
+                walletType: from.walletType,
+                kind: .expense,
+                amount: parsedFee,
+                date: date,
+                categoryName: "手續費／稅金",
+                categoryIcon: "doc.plaintext.fill",
+                isTransport: false,
+                note: "跨行提款／轉帳手續費（轉至\(to.name)）",
+                merchant: from.name,
+                source: .manual,
+                walletAccountID: from.id,
+                walletNameSnapshot: from.name
+            )
+            modelContext.insert(feeRecord)
+        }
+
+        try? modelContext.save()
+        dismiss()
+    }
+}

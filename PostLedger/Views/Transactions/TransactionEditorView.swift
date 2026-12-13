@@ -1,0 +1,298 @@
+import SwiftData
+import SwiftUI
+
+/// Add or edit any Bank/Cash transaction (including manually correcting auto-imported 行動郵局 records).
+struct TransactionEditorView: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var modelContext
+    @Environment(ThemeManager.self) private var themeManager
+
+    @Query(sort: \CategoryItem.sortOrder)
+    private var categories: [CategoryItem]
+
+    @Query(sort: \WalletAccount.createdAt)
+    private var wallets: [WalletAccount]
+
+    let existingTransaction: TransactionRecord?
+    private let initialWalletType: WalletType
+    private let initialAccountID: UUID?
+
+    @State private var selectedWalletAccountID: UUID?
+    @State private var fallbackWalletType: WalletType
+    @State private var kind: TransactionKind
+    @State private var amountText: String
+    @State private var date: Date
+    @State private var selectedCategoryName: String
+    @State private var merchant: String
+    @State private var note: String
+    @State private var markReviewed: Bool
+
+    init(initialWallet: WalletType = .cash, existingTransaction: TransactionRecord? = nil) {
+        self.existingTransaction = existingTransaction
+        if let tx = existingTransaction {
+            self.initialWalletType = tx.walletType
+            self.initialAccountID = tx.walletAccountID
+            _selectedWalletAccountID = State(initialValue: tx.walletAccountID)
+            _fallbackWalletType = State(initialValue: tx.walletType)
+            _kind = State(initialValue: tx.kind)
+            _amountText = State(initialValue: tx.kind == .reconciliation ? String(tx.amount) : String(format: "%.0f", abs(tx.amount)))
+            _date = State(initialValue: tx.date)
+            _selectedCategoryName = State(initialValue: tx.categoryName)
+            _merchant = State(initialValue: tx.merchant)
+            _note = State(initialValue: tx.note)
+            _markReviewed = State(initialValue: !tx.needsReview)
+        } else {
+            self.initialWalletType = initialWallet
+            self.initialAccountID = nil
+            _selectedWalletAccountID = State(initialValue: nil)
+            _fallbackWalletType = State(initialValue: initialWallet)
+            _kind = State(initialValue: .expense)
+            _amountText = State(initialValue: "")
+            _date = State(initialValue: .now)
+            _selectedCategoryName = State(initialValue: "午餐費")
+            _merchant = State(initialValue: "")
+            _note = State(initialValue: "")
+            _markReviewed = State(initialValue: true)
+        }
+    }
+
+    init(initialWalletAccount: WalletAccount) {
+        self.existingTransaction = nil
+        self.initialWalletType = initialWalletAccount.walletType
+        self.initialAccountID = initialWalletAccount.id
+        _selectedWalletAccountID = State(initialValue: initialWalletAccount.id)
+        _fallbackWalletType = State(initialValue: initialWalletAccount.walletType)
+        _kind = State(initialValue: .expense)
+        _amountText = State(initialValue: "")
+        _date = State(initialValue: .now)
+        _selectedCategoryName = State(initialValue: "午餐費")
+        _merchant = State(initialValue: "")
+        _note = State(initialValue: "")
+        _markReviewed = State(initialValue: true)
+    }
+
+    private var activeWallets: [WalletAccount] {
+        let banks = wallets
+            .filter { $0.walletType == .bank && $0.showsOnDashboard }
+            .sorted { ($0.orderIndex, $0.createdAt) < ($1.orderIndex, $1.createdAt) }
+        let cash = wallets.filter { $0.walletType == .cash }
+        return banks + cash
+    }
+
+    private var selectedWalletAccount: WalletAccount? {
+        if let id = selectedWalletAccountID {
+            return wallets.first(where: { $0.id == id })
+        }
+        return activeWallets.first(where: { $0.walletType == fallbackWalletType }) ?? activeWallets.first
+    }
+
+    private var availableCategories: [CategoryItem] {
+        let wantIncome = (kind == .income)
+        return categories.filter { category in
+            guard category.isIncome == wantIncome else { return false }
+            // Hide archived legacy "車票" unless editing an existing record that already uses it.
+            if category.archived && existingTransaction?.categoryName != category.name {
+                return false
+            }
+            return true
+        }
+    }
+
+    private var parsedAmount: Double? {
+        Double(amountText.replacingOccurrences(of: ",", with: "").trimmingCharacters(in: .whitespaces))
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let raw = existingTransaction?.rawNotificationText, !raw.isEmpty {
+                    Section("行動郵局原始通知內容") {
+                        Text(raw)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Toggle("已核對無誤（清除待確認標記）", isOn: $markReviewed)
+                            .tint(themeManager.buttonColor)
+                    }
+                }
+
+                Section("錢包與收支類型") {
+                    if !activeWallets.isEmpty {
+                        Picker("錢包帳戶", selection: $selectedWalletAccountID) {
+                            ForEach(activeWallets) { wallet in
+                                Label(wallet.name, systemImage: wallet.walletType.iconName)
+                                    .tag(UUID?.some(wallet.id))
+                            }
+                        }
+                    } else {
+                        Picker("錢包", selection: $fallbackWalletType) {
+                            ForEach(WalletType.allCases) { wallet in
+                                Text(wallet.displayName).tag(wallet)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                    }
+
+                    if existingTransaction?.kind == .reconciliation {
+                        HStack {
+                            Text("類型")
+                            Spacer()
+                            Text("校正回歸（可調整差額）")
+                                .foregroundStyle(.secondary)
+                        }
+                    } else {
+                        Picker("類型", selection: $kind) {
+                            Text("支出").tag(TransactionKind.expense)
+                            Text("收入").tag(TransactionKind.income)
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                }
+
+                Section("金額與日期") {
+                    HStack {
+                        Text(kind == .reconciliation ? "校正差額 (NT$)" : "金額 (NT$)")
+                        TextField("0", text: $amountText)
+                            .keyboardType(kind == .reconciliation ? .numbersAndPunctuation : .decimalPad)
+                            .multilineTextAlignment(.trailing)
+                            .font(.title3.bold())
+                    }
+                    DatePicker("日期時間", selection: $date)
+                }
+
+                if kind != .reconciliation {
+                    Section("消費／收入項目") {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 10)], spacing: 10) {
+                            ForEach(availableCategories) { category in
+                                let isSelected = (selectedCategoryName == category.name)
+                                Button {
+                                    selectedCategoryName = category.name
+                                } label: {
+                                    VStack(spacing: 5) {
+                                        Image(systemName: category.icon)
+                                            .font(.title3)
+                                        Text(category.name)
+                                            .font(.caption2)
+                                            .lineLimit(1)
+                                            .minimumScaleFactor(0.75)
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 8)
+                                    .background(isSelected ? themeManager.buttonColor.opacity(0.18) : Color(.tertiarySystemGroupedBackground))
+                                    .foregroundStyle(isSelected ? themeManager.buttonColor : .primary)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 10)
+                                            .stroke(isSelected ? themeManager.buttonColor : .clear, lineWidth: 1.5)
+                                    )
+                                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+
+                Section("詳細資訊") {
+                    TextField("商家／來源（選填）", text: $merchant)
+                    TextField("備註說明（選填）", text: $note)
+                }
+
+                if let existingTransaction {
+                    Section {
+                        Button(role: .destructive) {
+                            modelContext.delete(existingTransaction)
+                            try? modelContext.save()
+                            dismiss()
+                        } label: {
+                            Label("刪除此筆紀錄", systemImage: "trash")
+                                .foregroundStyle(.red)
+                                .frame(maxWidth: .infinity, alignment: .center)
+                        }
+                        .tint(.red)
+                    }
+                }
+            }
+            .navigationTitle(existingTransaction == nil ? "新增記帳" : "編輯紀錄")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("儲存") {
+                        saveRecord()
+                    }
+                    .tint(themeManager.buttonColor)
+                    .disabled(!canSave)
+                }
+            }
+            .onAppear {
+                if selectedWalletAccountID == nil {
+                    if let initialAccountID {
+                        selectedWalletAccountID = initialAccountID
+                    } else {
+                        selectedWalletAccountID = activeWallets.first(where: { $0.walletType == initialWalletType })?.id
+                            ?? activeWallets.first?.id
+                    }
+                }
+            }
+            .onChange(of: kind) { _, newKind in
+                guard newKind != .reconciliation else { return }
+                let list = availableCategories
+                if !list.contains(where: { $0.name == selectedCategoryName }), let first = list.first {
+                    selectedCategoryName = first.name
+                }
+            }
+        }
+    }
+
+    private var canSave: Bool {
+        guard let val = parsedAmount else { return false }
+        if kind == .reconciliation { return true }
+        return val > 0
+    }
+
+    private func saveRecord() {
+        guard let amount = parsedAmount else { return }
+        let resolvedWallet = selectedWalletAccount
+        let walletType = resolvedWallet?.walletType ?? fallbackWalletType
+
+        let matched = categories.first(where: { $0.name == selectedCategoryName })
+        let icon = kind == .reconciliation ? "slider.horizontal.3" : (matched?.icon ?? "tag.fill")
+        let isTransport = kind == .expense && (matched?.isTransport ?? WalletBalanceService.isTransportCategoryName(selectedCategoryName))
+
+        if let tx = existingTransaction {
+            tx.walletType = walletType
+            tx.walletAccountID = resolvedWallet?.id
+            tx.walletNameSnapshot = resolvedWallet?.name ?? walletType.shortName
+            tx.kind = kind
+            tx.amount = (kind == .reconciliation) ? amount : abs(amount)
+            tx.date = date
+            tx.categoryName = (kind == .reconciliation) ? "校正回歸" : selectedCategoryName
+            tx.categoryIcon = icon
+            tx.isTransport = isTransport
+            tx.merchant = merchant.trimmingCharacters(in: .whitespacesAndNewlines)
+            tx.note = note.trimmingCharacters(in: .whitespacesAndNewlines)
+            tx.needsReview = !markReviewed
+        } else {
+            let record = TransactionRecord(
+                walletType: walletType,
+                kind: kind,
+                amount: abs(amount),
+                date: date,
+                categoryName: selectedCategoryName,
+                categoryIcon: icon,
+                isTransport: isTransport,
+                note: note.trimmingCharacters(in: .whitespacesAndNewlines),
+                merchant: merchant.trimmingCharacters(in: .whitespacesAndNewlines),
+                source: .manual,
+                walletAccountID: resolvedWallet?.id,
+                walletNameSnapshot: resolvedWallet?.name ?? walletType.shortName
+            )
+            modelContext.insert(record)
+        }
+
+        try? modelContext.save()
+        dismiss()
+    }
+}
