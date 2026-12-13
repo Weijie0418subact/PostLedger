@@ -1,0 +1,84 @@
+name: Build & Release iOS IPA
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Release Tag 名稱（例如 v2.0.0-beta）'
+        required: true
+        default: 'v2.0.0-beta'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: xcode-27
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify Xcode toolchain
+        run: xcodebuild -version
+
+      - name: Build unsigned iOS Release app
+        run: |
+          xcodebuild -project PostLedger.xcodeproj \
+            -scheme PostLedger \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Package PostLedger.ipa
+        run: |
+          rm -rf Payload PostLedger.ipa
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/PostLedger.app Payload/
+          zip -r PostLedger.ipa Payload
+          rm -rf Payload
+          ls -lh PostLedger.ipa
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PostLedger-IPA
+          path: PostLedger.ipa
+
+      - name: Publish to GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag_name }}"
+          else
+            TAG="${{ github.ref_name }}"
+          fi
+
+          cat > release_notes.md <<'NOTES'
+          ## 郵袋記帳 PostLedger（免簽章 IPA）
+
+          適用於 SideStore / AltStore / LiveContainer 等側載工具。
+
+          > **無損升級提醒**：若手機／平板上已有舊版郵袋記帳，**請勿刪除舊 App**，維持相同 Bundle ID 直接覆蓋安裝即可保留原本的郵局餘額、現金帳目與發票資料。
+          NOTES
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" PostLedger.ipa --clobber
+          else
+            PRERELEASE_FLAG=""
+            if echo "$TAG" | grep -qiE '(beta|alpha|rc)'; then
+              PRERELEASE_FLAG="--prerelease"
+            fi
+            gh release create "$TAG" PostLedger.ipa \
+              --title "郵袋記帳 $TAG" \
+              --notes-file release_notes.md \
+              $PRERELEASE_FLAG
+          fi
