@@ -18,6 +18,12 @@ struct DashboardView: View {
     @Query(sort: \CategoryItem.sortOrder)
     private var categories: [CategoryItem]
 
+    @AppStorage("postledger.dashboard.hideBankBalance")
+    private var hideBankBalance: Bool = false
+
+    @AppStorage("postledger.dashboard.featuredBankID")
+    private var featuredBankIDString: String = ""
+
     @State private var editorDraft: NewTransactionTarget?
     @State private var editingTransaction: TransactionRecord?
     @State private var reconcilingWallet: WalletAccount?
@@ -29,6 +35,14 @@ struct DashboardView: View {
         wallets
             .filter { $0.walletType == .bank && $0.showsOnDashboard }
             .sorted { ($0.orderIndex, $0.createdAt) < ($1.orderIndex, $1.createdAt) }
+    }
+
+    private var featuredBank: WalletAccount? {
+        if let id = UUID(uuidString: featuredBankIDString),
+           let matched = activeBanks.first(where: { $0.id == id }) {
+            return matched
+        }
+        return activeBanks.min(by: { $0.createdAt < $1.createdAt })
     }
 
     private var cashWallet: WalletAccount? {
@@ -75,9 +89,9 @@ struct DashboardView: View {
                         pendingReviewBanner
                     }
 
-                    // 2. 銀行錢包區塊 (預設無，在設定新增後或既有郵局帳戶才會顯示)
-                    ForEach(activeBanks) { bank in
-                        walletCard(for: bank, accent: themeManager.bankCardColor)
+                    // 2. 銀行錢包區塊 (擇一顯示於主頁，可用齒輪選單切換；預設顯示最早建立的銀行)
+                    if let featuredBank {
+                        walletCard(for: featuredBank, accent: themeManager.bankCardColor)
                     }
 
                     // 3. 現金錢包卡片
@@ -176,33 +190,44 @@ struct DashboardView: View {
 
     private var totalAssetsCard: some View {
         let summary = totalAssetsSummary
+        let displayedTotal = hideBankBalance ? (summary.cashTotal + summary.transitTotal) : summary.total
 
         return VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Label("總資產", systemImage: "chart.line.uptrend.xyaxis.circle.fill")
+                Label(
+                    hideBankBalance ? "總資產 (不含銀行資產)" : "總資產",
+                    systemImage: "chart.line.uptrend.xyaxis.circle.fill"
+                )
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.white.opacity(0.92))
                 Spacer()
-                Text("含 \(activeBanks.count) 銀行・現金・\(transitCards.count) 票證")
+                Text(
+                    hideBankBalance
+                    ? "現金・\(transitCards.count) 票證（已隱藏銀行）"
+                    : "含 \(activeBanks.count) 銀行・現金・\(transitCards.count) 票證"
+                )
                     .font(.caption2.weight(.medium))
                     .foregroundStyle(.white.opacity(0.8))
             }
 
-            Text(CurrencyFormatter.format(summary.total))
+            Text(CurrencyFormatter.format(displayedTotal))
                 .font(.system(size: 34, weight: .bold, design: .rounded))
                 .foregroundStyle(.white)
                 .contentTransition(.numericText())
 
             HStack(spacing: 12) {
-                assetMiniColumn(title: "銀行合計", value: summary.bankTotal)
+                assetMiniColumn(
+                    title: "銀行合計",
+                    text: hideBankBalance ? "已隱藏" : CurrencyFormatter.format(summary.bankTotal)
+                )
                 Divider()
                     .background(Color.white.opacity(0.3))
                     .frame(height: 26)
-                assetMiniColumn(title: "現金餘額", value: summary.cashTotal)
+                assetMiniColumn(title: "現金餘額", text: CurrencyFormatter.format(summary.cashTotal))
                 Divider()
                     .background(Color.white.opacity(0.3))
                     .frame(height: 26)
-                assetMiniColumn(title: "電子票證", value: summary.transitTotal)
+                assetMiniColumn(title: "電子票證", text: CurrencyFormatter.format(summary.transitTotal))
             }
         }
         .padding()
@@ -218,12 +243,12 @@ struct DashboardView: View {
         .shadow(color: themeManager.primaryColor.opacity(0.22), radius: 10, y: 4)
     }
 
-    private func assetMiniColumn(title: String, value: Double) -> some View {
+    private func assetMiniColumn(title: String, text: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
                 .font(.caption2)
                 .foregroundStyle(.white.opacity(0.8))
-            Text(CurrencyFormatter.format(value))
+            Text(text)
                 .font(.caption.weight(.bold).monospacedDigit())
                 .foregroundStyle(.white)
                 .lineLimit(1)
@@ -278,6 +303,7 @@ struct DashboardView: View {
             transactions: transactions,
             allWallets: wallets
         )
+        let isMasked = (wallet.walletType == .bank && hideBankBalance)
 
         return VStack(alignment: .leading, spacing: 14) {
             HStack {
@@ -305,10 +331,25 @@ struct DashboardView: View {
             }
 
             VStack(alignment: .leading, spacing: 4) {
-                Text("目前帳面餘額")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Text(CurrencyFormatter.format(stats.currentBalance))
+                HStack(spacing: 6) {
+                    Text("目前帳面餘額")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    if wallet.walletType == .bank {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                hideBankBalance.toggle()
+                            }
+                        } label: {
+                            Image(systemName: hideBankBalance ? "eye.slash.fill" : "eye.fill")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(hideBankBalance ? "顯示銀行餘額" : "隱藏銀行餘額")
+                    }
+                }
+                Text(isMasked ? "NT$ ••••••" : CurrencyFormatter.format(stats.currentBalance))
                     .font(.system(size: 30, weight: .bold, design: .rounded))
                     .contentTransition(.numericText())
             }
@@ -318,7 +359,7 @@ struct DashboardView: View {
                     Text("本月收入")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
-                    Text(CurrencyFormatter.format(stats.monthlyIncome))
+                    Text(isMasked ? "••••" : CurrencyFormatter.format(stats.monthlyIncome))
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.green)
                 }
@@ -327,7 +368,7 @@ struct DashboardView: View {
                     Text("本月支出")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
-                    Text(CurrencyFormatter.format(stats.monthlyExpense))
+                    Text(isMasked ? "••••" : CurrencyFormatter.format(stats.monthlyExpense))
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.red)
                 }
@@ -336,7 +377,7 @@ struct DashboardView: View {
                     Text("累計校正")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
-                    Text(CurrencyFormatter.format(stats.totalReconciliationAdjustment, showSign: true))
+                    Text(isMasked ? "••••" : CurrencyFormatter.format(stats.totalReconciliationAdjustment, showSign: true))
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.secondary)
                 }
@@ -371,18 +412,52 @@ struct DashboardView: View {
                 .buttonStyle(.bordered)
                 .tint(themeManager.useCustomButtonColor ? themeManager.buttonColor : accent)
 
-                Button {
-                    initialBalanceText = String(format: "%.0f", wallet.initialBalance)
-                    initialBalanceWallet = wallet
-                } label: {
-                    Image(systemName: "gearshape")
-                        .font(.subheadline)
-                        .padding(.vertical, 9)
-                        .padding(.horizontal, 6)
+                if wallet.walletType == .bank {
+                    Menu {
+                        if activeBanks.count > 1 {
+                            Section("主頁顯示銀行") {
+                                ForEach(activeBanks) { bank in
+                                    Button {
+                                        featuredBankIDString = bank.id.uuidString
+                                    } label: {
+                                        if bank.id == wallet.id {
+                                            Label(bank.name, systemImage: "checkmark")
+                                        } else {
+                                            Text(bank.name)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Button {
+                            initialBalanceText = String(format: "%.0f", wallet.initialBalance)
+                            initialBalanceWallet = wallet
+                        } label: {
+                            Label("設定「\(wallet.name)」初始餘額", systemImage: "slider.horizontal.2.square")
+                        }
+                    } label: {
+                        Image(systemName: "gearshape")
+                            .font(.subheadline)
+                            .padding(.vertical, 9)
+                            .padding(.horizontal, 6)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(accent)
+                    .accessibilityLabel("銀行顯示與初始餘額設定")
+                } else {
+                    Button {
+                        initialBalanceText = String(format: "%.0f", wallet.initialBalance)
+                        initialBalanceWallet = wallet
+                    } label: {
+                        Image(systemName: "gearshape")
+                            .font(.subheadline)
+                            .padding(.vertical, 9)
+                            .padding(.horizontal, 6)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(accent)
+                    .accessibilityLabel("設定初始餘額")
                 }
-                .buttonStyle(.bordered)
-                .tint(accent)
-                .accessibilityLabel("設定初始餘額")
             }
         }
         .padding()
