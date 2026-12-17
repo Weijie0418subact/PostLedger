@@ -178,7 +178,7 @@ gradle -p android assembleRelease
 | **`v2.0.0` (`AOS 1.0.0`)** | **iOS 2.0.0 ＋ Android 1.0.0（最新正式版）** | 6 款替代 App 圖示切換、全新原生 Android (AOS 1.0.0) 正式登場、雙平台 GitHub Actions 自動編譯發布與新版 README（見 [Releases](https://github.com/Weijie0418subact/PostLedger/releases/tag/v2.0.0)） |
 | **`v1.3.0B-beta`** | iOS | 電子票證 `票證類型-卡片名稱`（如 `悠遊卡-TPASS`）顯示修正、主頁一鍵命名與淺色卡面膠囊底框強化 |
 | **`v1.3.0a-beta`** | iOS（Pre-release） | 提款／互轉僅手續費入明細（含歷史溯及既往更正）、收支週明細、中信／永豐捷徑支援、iOS 27 電子票證滑動輪播、交通快速新增車票（4 組高鐵快選／父母代付開關／自由座／學生早鳥折扣） |
-| **`v2.0.0-beta`** | iOS | 銀行餘額隱私眼睛開關、主頁銀行齒輪切換、GitHub Actions 雲端自動打包 |
+| **`ver1.0.1d-beta`** | iOS | 銀行餘額隱私眼睛開關、主頁銀行齒輪切換、GitHub Actions 雲端自動打包 |
 | **`ver1.0.1c`** | iOS | [ver1.0.1c 開發紀錄](docs/releases/ver1.0.1c/README.md) — 3 款隨機電子票證封面、獨立開發者模式頁與票證總覽頁 |
 | **`ver1.0.1b`** | iOS | [ver1.0.1b 開發紀錄](docs/releases/ver1.0.1b/README.md) — 總資產看板、多銀行無損遷移、悠遊卡模組、三鐵輕軌拆分、跨行手續費、開機動畫、分月明細與主題調色盤 |
 | **`ver1.0.0`** | iOS | [ver1.0.0 開發紀錄](docs/releases/ver1.0.0/README.md) — 初版雙獨立錢包、行動郵局捷徑、載具發票與交通季報 |
