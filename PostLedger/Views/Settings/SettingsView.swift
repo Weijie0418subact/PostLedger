@@ -71,7 +71,7 @@ struct SettingsView: View {
                         NavigationLink {
                             ShortcutGuideAndTesterView()
                         } label: {
-                            Label("行動郵局 iOS 27 捷徑教學與測試", systemImage: "bolt.badge.checkmark.fill")
+                            Label("銀行通知捷徑教學與測試（郵局／中信／永豐）", systemImage: "bolt.badge.checkmark.fill")
                         }
                     }
                 }
@@ -167,7 +167,7 @@ struct DeveloperModeSettingsView: View {
                     NavigationLink {
                         ShortcutGuideAndTesterView()
                     } label: {
-                        Label("行動郵局 iOS 27 捷徑教學與測試", systemImage: "bolt.badge.checkmark.fill")
+                        Label("銀行通知捷徑教學與測試（郵局／中信／永豐）", systemImage: "bolt.badge.checkmark.fill")
                     }
 
                     Button {
@@ -224,6 +224,7 @@ struct ShortcutGuideAndTesterView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(ThemeManager.self) private var themeManager
 
+    @State private var selectedBank: SupportedShortcutBank = .auto
     @State private var sampleTitle = "行動郵局通知"
     @State private var sampleBody = "您有一筆帳號***1234轉出消費扣款新臺幣150元（台灣中油加油站），時間2026/12/11 18:30。"
     @State private var parseResultText: String?
@@ -231,25 +232,44 @@ struct ShortcutGuideAndTesterView: View {
 
     var body: some View {
         Form {
+            Section("支援銀行與自動分流") {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("中華郵政（行動郵局）→ 自動入帳至「中華郵政／郵局」帳戶", systemImage: "building.columns.fill")
+                    Label("中國信託（Home Bank / 中信卡）→ 自動入帳至「中國信託」帳戶", systemImage: "building.columns.fill")
+                    Label("永豐銀行（行動銀行 / DAWHO 大戶）→ 自動入帳至「永豐銀行」帳戶", systemImage: "building.columns.fill")
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.vertical, 4)
+            }
+
             Section("iOS 27 捷徑自動化設定步驟") {
                 VStack(alignment: .leading, spacing: 8) {
-                    stepRow(1, "開啟「行動郵局」App → 更多 → 設定 → 通知設定，確認開啟「存簿儲金帳務異動推播通知」。")
+                    stepRow(1, "在「行動郵局」、「中國信託 Home Bank」或「永豐行動銀行／DAWHO」App 中開啟帳務異動／刷卡消費推播通知。")
                     stepRow(2, "打開 iPhone 內建「捷徑」App → 切換至「自動化」分頁 → 點右上角「＋」。")
-                    stepRow(3, "觸發條件選擇「收到通知時」→ App 選擇「行動郵局」→ 勾選「立即執行（不須詢問）」。")
-                    stepRow(4, "加入動作搜尋「郵袋記帳」，選擇「匯入行動郵局通知」App Intent。")
-                    stepRow(5, "將觸發條件提供的「通知標題」與「通知內容」變數對應填入參數即可完全自動入帳至銀行錢包。")
-                    stepRow(6, "若部分入帳無推播，或需調整自動分類，可隨時在「明細」分頁點擊該筆紀錄手動修改。")
+                    stepRow(3, "觸發條件選擇「收到通知時」→ App 選擇對應銀行（行動郵局／中信 Home Bank／永豐銀行／DAWHO）→ 勾選「立即執行（不須詢問）」。")
+                    stepRow(4, "加入動作搜尋「郵袋記帳」，選擇「匯入銀行推播通知（郵局／中信／永豐）」。")
+                    stepRow(5, "「來源銀行」可維持「自動偵測」或手動指定銀行，將觸發條件提供的「通知標題」與「通知內容」對應填入即可自動分流入帳。")
+                    stepRow(6, "若尚未建立該銀行帳戶，首次自動匯入時會自動建立「中華郵政」、「中國信託」或「永豐銀行」錢包。")
                 }
                 .padding(.vertical, 4)
             }
 
             Section("URL Scheme 備援方式") {
-                Text("若透過外部捷徑連結傳送，可使用：\npostledger://import-post?title=行動郵局&body=通知文字")
+                Text("支援自動偵測或指定 bank（post / ctbc / sinopac）：\npostledger://import-bank?bank=ctbc&title=中國信託&body=通知文字\npostledger://import-post?title=行動郵局&body=通知文字")
                     .font(.caption.monospaced())
                     .textSelection(.enabled)
             }
 
             Section("通知解析測試器") {
+                Picker("來源銀行", selection: $selectedBank) {
+                    ForEach(SupportedShortcutBank.allCases) { bank in
+                        Text(bank.shortName).tag(bank)
+                    }
+                }
+                .pickerStyle(.menu)
+                .tint(themeManager.buttonColor)
+
                 TextField("通知標題", text: $sampleTitle)
                 TextEditor(text: $sampleBody)
                     .frame(minHeight: 88)
@@ -285,24 +305,51 @@ struct ShortcutGuideAndTesterView: View {
             }
 
             Section("常見通知測試範本") {
-                Button("範本 1：刷卡／台灣Pay 加油支出") {
+                Button("郵局：刷卡／台灣Pay 加油支出") {
+                    selectedBank = .auto
                     sampleTitle = "行動郵局帳務異動"
                     sampleBody = "您的郵局帳戶***5678於2026/12/11 14:20台灣Pay消費扣款NT$135元，特約商店：台灣中油。"
                     runParsePreview()
                 }
-                Button("範本 2：薪資／轉入入帳") {
+                Button("郵局：薪資／轉入入帳") {
+                    selectedBank = .auto
                     sampleTitle = "行動郵局入帳通知"
                     sampleBody = "您有一筆金額為新臺幣 32,500 元之轉入款項（摘要：薪資發放），帳戶末碼 5678。"
                     runParsePreview()
                 }
-                Button("範本 3：台鐵／高鐵車票扣款") {
-                    sampleTitle = "行動郵局通知"
-                    sampleBody = "帳戶**5678 VISA金融卡消費扣款 1,490 元（台灣高鐵）。"
+                Button("中信銀：活儲轉出（含帳戶餘額過濾）") {
+                    selectedBank = .auto
+                    sampleTitle = "中國信託 Home Bank"
+                    sampleBody = "您尾數1234之臺幣活儲帳戶於2026/12/15 14:20轉出TWD 1,500元，帳戶餘額TWD 25,000元。"
+                    runParsePreview()
+                }
+                Button("中信銀：刷卡消費通知（高鐵）") {
+                    selectedBank = .auto
+                    sampleTitle = "中國信託消費通知"
+                    sampleBody = "您尾號8899的中國信託卡於12/15 18:45在台灣高鐵刷卡消費NT$900元。"
+                    runParsePreview()
+                }
+                Button("永豐銀：帳戶轉出（含手續費0元與餘額）") {
+                    selectedBank = .auto
+                    sampleTitle = "永豐銀行"
+                    sampleBody = "【永豐銀行】您帳號***5678於2026/12/15 15:30轉出TWD 2,000元，手續費0元，帳戶餘額TWD 30,000元。"
+                    runParsePreview()
+                }
+                Button("永豐銀／DAWHO：入帳通知") {
+                    selectedBank = .auto
+                    sampleTitle = "DAWHO 通知"
+                    sampleBody = "【DAWHO】您的臺幣帳戶末四碼9012於12/15 11:20入帳NT$15,000元。"
+                    runParsePreview()
+                }
+                Button("永豐銀：刷卡消費（全聯）") {
+                    selectedBank = .auto
+                    sampleTitle = "永豐信用卡"
+                    sampleBody = "卡號末四碼4321於2026/12/15 19:05在全聯福利中心刷卡消費TWD 486元。"
                     runParsePreview()
                 }
             }
         }
-        .navigationTitle("行動郵局捷徑設定")
+        .navigationTitle("銀行通知捷徑設定")
         .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -320,8 +367,14 @@ struct ShortcutGuideAndTesterView: View {
 
     private func runParsePreview() {
         importSuccessMessage = nil
-        if let parsed = PostNotificationParser.parse(title: sampleTitle, body: sampleBody, receivedAt: .now) {
+        if let parsed = PostNotificationParser.parse(
+            title: sampleTitle,
+            body: sampleBody,
+            receivedAt: .now,
+            preferredBank: selectedBank
+        ) {
             parseResultText = """
+            辨識銀行：\(parsed.detectedBank.displayName)
             辨識結果：\(parsed.kind.displayName)
             金額：\(CurrencyFormatter.format(parsed.amount))
             推測分類：\(parsed.suggestedCategory)\(parsed.isTransport ? "（計入交通費）" : "")
@@ -334,7 +387,13 @@ struct ShortcutGuideAndTesterView: View {
     }
 
     private func importSampleToBank() {
-        if let outcome = PostNotificationParser.importNotification(title: sampleTitle, body: sampleBody, receivedAt: .now, in: modelContext) {
+        if let outcome = PostNotificationParser.importNotification(
+            title: sampleTitle,
+            body: sampleBody,
+            receivedAt: .now,
+            preferredBank: selectedBank,
+            in: modelContext
+        ) {
             if outcome.wasDuplicate {
                 importSuccessMessage = "相同通知已在 2 分鐘內匯入過，已自動略過。"
             } else {

@@ -3,13 +3,13 @@ name: Build & Release iOS IPA
 on:
   push:
     tags:
-      - 'v[2-9].*'
+      - 'v[1-9].*'
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release Tag 名稱（例如 v2.0.0-beta）'
+        description: 'Release Tag 名稱（例如 v1.3.0a-beta）'
         required: true
-        default: 'v2.0.0-beta'
+        default: 'v1.3.0a-beta'
 
 permissions:
   contents: write
@@ -62,23 +62,57 @@ jobs:
             TAG="${{ github.ref_name }}"
           fi
 
+          IS_UNSTABLE=false
+          if echo "$TAG" | grep -qiE '(beta|alpha|rc|unstable|a$)'; then
+            IS_UNSTABLE=true
+          fi
+
+          if [ "$TAG" = "v1.3.0a-beta" ]; then
+            RELEASE_TITLE="郵袋記帳 1.3.0a(beta) [不穩定測試版]"
+          elif [ "$IS_UNSTABLE" = "true" ]; then
+            RELEASE_TITLE="郵袋記帳 $TAG [不穩定測試版]"
+          else
+            RELEASE_TITLE="郵袋記帳 $TAG"
+          fi
+
           cat > release_notes.md <<'NOTES'
-          ## 郵袋記帳 PostLedger（免簽章 IPA）
+          > [!WARNING]
+          > **不穩定測試版（Unstable / Pre-release）**：此版本建置自獨立測試分支 `beta/1.3.0a`（未修改 `main` 分支），供實機驗證新功能使用，可能仍有未發現之邊界問題。
+
+          ## 郵袋記帳 PostLedger `1.3.0a(beta)`（免簽章 IPA）
 
           適用於 SideStore / AltStore / LiveContainer 等側載工具。
 
-          > **無損升級提醒**：若手機／平板上已有舊版郵袋記帳，**請勿刪除舊 App**，維持相同 Bundle ID 直接覆蓋安裝即可保留原本的郵局餘額、現金帳目與發票資料。
+          ### 本版更新內容
+          1. **提款／錢包互轉不虛增收支（含歷史資料溯及既往更正）**：互轉本金僅同步調整雙方錢包餘額，僅跨行手續費計入收支明細與月消費統計；啟動時自動將舊版誤入支出／收入的互轉紀錄轉換為互轉類型且完整保留帳戶餘額。
+          2. **收支明細新增「週明細」功能**：支援「月明細／週明細」一鍵切換、週一至週日區間切換與日期快選，並內建七日每日消費迷你長條總覽。
+          3. **捷徑自動收錄新增「中國信託」與「永豐銀行（含 DAWHO）」支援**：自動辨識郵局／中信／永豐通知格式（含 `TWD` 幣別、餘額過濾、免手續費辨識、尾數／末四碼擷取）並分流入帳至對應銀行錢包。
+          4. **版本號升級至 `1.3.0a(beta)`**。
+          5. **主頁電子票證改版為 iOS 27 滑動切換卡片樣式**：左右滑動即時切換並查看每張卡片餘額，點擊即可快速更新餘額或進入全部管理頁。
+          6. **交通統計頁新增「快速新增車票」與車票總花費統計**：
+             - 內建 4 組高鐵快速輸入：`板橋->雲林[thsr]`（900）、`板橋->雲林[thsr][自由座]`（870）、`雲林->板橋[thsr]`（900）、`雲林->板橋[thsr][自由座]`（870）。
+             - 支援 **「加入統計支出收入」** 開關（花父母錢時可關閉，僅累計交通車票總花費而不影響個人收支與錢包餘額）。
+             - 支援 **「自由座(高鐵)」** 可編輯差額（預設 `-30`）與 **「折扣優惠」**（可選學生優惠／早鳥優惠，折數預填 `88` 折並可自由修改）。
+
+          > **無損升級提醒**：若手機／平板上已有舊版郵袋記帳，**請勿刪除舊 App**，維持相同 Bundle ID（`com.postledger.app`）直接覆蓋安裝即可無損保留並自動遷移既有資料。
           NOTES
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" PostLedger.ipa --clobber
-          else
-            PRERELEASE_FLAG=""
-            if echo "$TAG" | grep -qiE '(beta|alpha|rc)'; then
-              PRERELEASE_FLAG="--prerelease"
+            if [ "$IS_UNSTABLE" = "true" ]; then
+              gh release edit "$TAG" --title "$RELEASE_TITLE" --notes-file release_notes.md --prerelease
+            else
+              gh release edit "$TAG" --title "$RELEASE_TITLE" --notes-file release_notes.md
             fi
-            gh release create "$TAG" PostLedger.ipa \
-              --title "郵袋記帳 $TAG" \
-              --notes-file release_notes.md \
-              $PRERELEASE_FLAG
+          else
+            if [ "$IS_UNSTABLE" = "true" ]; then
+              gh release create "$TAG" PostLedger.ipa \
+                --title "$RELEASE_TITLE" \
+                --notes-file release_notes.md \
+                --prerelease
+            else
+              gh release create "$TAG" PostLedger.ipa \
+                --title "$RELEASE_TITLE" \
+                --notes-file release_notes.md
+            fi
           fi

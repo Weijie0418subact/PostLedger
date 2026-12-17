@@ -5,10 +5,11 @@ struct PostLedgerShortcuts: AppShortcutsProvider {
         AppShortcut(
             intent: ImportPostNotificationIntent(),
             phrases: [
+                "匯入銀行通知到 \(.applicationName)",
                 "匯入行動郵局通知到 \(.applicationName)",
-                "用 \(.applicationName) 自動記帳郵局通知"
+                "用 \(.applicationName) 自動記帳銀行通知"
             ],
-            shortTitle: "匯入行動郵局通知",
+            shortTitle: "匯入銀行推播通知",
             systemImageName: "bell.badge.fill"
         )
         AppShortcut(

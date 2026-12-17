@@ -30,6 +30,7 @@ struct DashboardView: View {
     @State private var initialBalanceWallet: WalletAccount?
     @State private var initialBalanceText: String = ""
     @State private var showTransferSheet = false
+    @State private var balanceEditingTransitCard: TransitCard?
 
     private var activeBanks: [WalletAccount] {
         wallets
@@ -58,7 +59,7 @@ struct DashboardView: View {
     }
 
     private var todayTransactions: [TransactionRecord] {
-        transactions.filter { Calendar.current.isDateInToday($0.date) }
+        transactions.filter { $0.isVisibleInLedger && Calendar.current.isDateInToday($0.date) }
     }
 
     private var totalAssetsSummary: TotalAssetsSummary {
@@ -67,15 +68,6 @@ struct DashboardView: View {
             transitCards: transitCards,
             transactions: transactions
         )
-    }
-
-    private var topTransitCard: TransitCard? {
-        transitCards.max { lhs, rhs in
-            if lhs.balance == rhs.balance {
-                return lhs.sortOrder > rhs.sortOrder
-            }
-            return lhs.balance < rhs.balance
-        }
     }
 
     var body: some View {
@@ -166,6 +158,9 @@ struct DashboardView: View {
             }
             .sheet(isPresented: $showTransferSheet) {
                 WalletTransferSheet(availableWallets: activeWallets)
+            }
+            .sheet(item: $balanceEditingTransitCard) { card in
+                TransitCardBalanceSheet(card: card)
             }
             .alert("設定初始餘額", isPresented: Binding(
                 get: { initialBalanceWallet != nil },
@@ -260,7 +255,7 @@ struct DashboardView: View {
     private var pendingReviewBanner: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label("有 \(pendingReviewRecords.count) 筆行動郵局通知待確認分類", systemImage: "bell.badge.fill")
+                Label("有 \(pendingReviewRecords.count) 筆銀行通知待確認分類", systemImage: "bell.badge.fill")
                     .font(.subheadline.bold())
                     .foregroundStyle(.orange)
                 Spacer()
@@ -472,22 +467,25 @@ struct DashboardView: View {
                 Label("悠遊卡／電子票證", systemImage: "creditcard.and.123")
                     .font(.headline)
                 Spacer()
-                Text("共 \(transitCards.count) 張・合計 \(CurrencyFormatter.format(totalAssetsSummary.transitTotal))")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-            }
-
-            if let topCard = topTransitCard {
                 NavigationLink {
                     TransitCardsOverviewView()
                 } label: {
-                    DashboardTopTransitCardView(
-                        card: topCard,
-                        totalCardsCount: transitCards.count
-                    )
+                    HStack(spacing: 3) {
+                        Text("共 \(transitCards.count) 張・合計 \(CurrencyFormatter.format(totalAssetsSummary.transitTotal))")
+                        Image(systemName: "chevron.right")
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(themeManager.arrowColor)
                 }
                 .buttonStyle(.plain)
             }
+
+            DashboardTransitCarouselView(
+                cards: transitCards,
+                onTapBalanceEdit: { card in
+                    balanceEditingTransitCard = card
+                }
+            )
         }
     }
 
@@ -502,7 +500,7 @@ struct DashboardView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("提款／錢包互轉")
                         .font(.subheadline.weight(.semibold))
-                    Text("同步扣款與入帳，支援自訂或免收跨行手續費（預設 NT$ 5）")
+                    Text("同步調整錢包餘額，僅手續費計入收支明細（預設 NT$ 5）")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -592,76 +590,287 @@ struct TransitCardArtworkView: View {
     }
 }
 
-private struct DashboardTopTransitCardView: View {
-    let card: TransitCard
-    let totalCardsCount: Int
+/// iOS 27 Apple Pay–style swipeable 3D card carousel for quick real-time transit card balance preview on Dashboard.
+private struct DashboardTransitCarouselView: View {
+    let cards: [TransitCard]
+    let onTapBalanceEdit: (TransitCard) -> Void
+
+    @State private var selectedCardID: UUID?
+    @State private var containerWidth: CGFloat = 0
+
+    private var activeIndex: Int {
+        if let id = selectedCardID,
+           let idx = cards.firstIndex(where: { $0.id == id }) {
+            return idx
+        }
+        return 0
+    }
+
+    private var activeCard: TransitCard? {
+        guard !cards.isEmpty else { return nil }
+        return cards[min(activeIndex, cards.count - 1)]
+    }
 
     var body: some View {
-        ZStack {
-            TransitCardArtworkView(
-                customImageData: card.customCardImageData,
-                presetStyle: card.presetStyle
-            )
-            .frame(maxWidth: .infinity)
-            .frame(height: 156)
-            .clipped()
+        let stageWidth = containerWidth > 0 ? containerWidth : 340
+        let cardWidth = min(stageWidth * 0.68, 240)
+        let cardHeight = cardWidth / 1.585
+        let horizontalInset = max(0, (stageWidth - cardWidth) / 2)
+        let cardSpacing: CGFloat = 12
 
-            LinearGradient(
-                colors: [.black.opacity(0.18), .black.opacity(0.32), .black.opacity(0.78)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
+        VStack(spacing: 12) {
+            // Top centered title + real-time balance (Apple Pay iOS 27 style)
+            if let activeCard {
+                VStack(spacing: 3) {
+                    HStack(spacing: 5) {
+                        Text(activeCard.name)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white.opacity(0.82))
+                        if !activeCard.cardNote.isEmpty {
+                            Text("・\(activeCard.cardNote)")
+                                .font(.caption)
+                                .foregroundStyle(.white.opacity(0.60))
+                        }
+                    }
+                    .lineLimit(1)
 
-            VStack {
-                HStack {
-                    if totalCardsCount > 1 {
-                        Label("餘額最高", systemImage: "crown.fill")
-                            .font(.caption2.bold())
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(.ultraThinMaterial)
+                    Text(CurrencyFormatter.format(activeCard.balance))
+                        .font(.system(size: 32, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                        .contentTransition(.numericText())
+                        .animation(.snappy(duration: 0.22), value: activeCard.id)
+                        .animation(.snappy(duration: 0.22), value: activeCard.balance)
+                }
+                .padding(.top, 16)
+                .padding(.horizontal, 14)
+            }
+
+            // Center swipeable overlapping 3D card stack
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: cardSpacing) {
+                    ForEach(Array(cards.enumerated()), id: \.element.id) { index, card in
+                        let isSelected = (card.id == activeCard?.id)
+                        let distance = abs(index - activeIndex)
+                        let capturedCardW = cardWidth
+                        let capturedStageW = stageWidth
+                        let capturedSpacing = cardSpacing
+
+                        TransitCarouselCardFace(
+                            card: card,
+                            width: cardWidth,
+                            height: cardHeight,
+                            isSelected: isSelected
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .onTapGesture {
+                            if isSelected {
+                                onTapBalanceEdit(card)
+                            } else {
+                                withAnimation(.spring(response: 0.36, dampingFraction: 0.84)) {
+                                    selectedCardID = card.id
+                                }
+                            }
+                        }
+                        .visualEffect { content, proxy in
+                            let viewportWidth = proxy.bounds(of: .scrollView)?.width ?? capturedStageW
+                            let viewportCenter = viewportWidth / 2
+                            let midX = proxy.frame(in: .scrollView).midX
+                            let step = max(capturedCardW + capturedSpacing, 1)
+                            let rawProgress = (midX - viewportCenter) / step
+                            let clamped = max(-2.0, min(2.0, rawProgress))
+                            let absP = abs(clamped)
+
+                            let scale: CGFloat = max(0.76, 1.0 - 0.17 * absP)
+                            let pullX: CGFloat = -clamped * (capturedCardW * 0.40)
+                            let opacity: Double = max(0.32, 1.0 - 0.42 * Double(absP))
+
+                            return content
+                                .scaleEffect(scale)
+                                .opacity(opacity)
+                                .rotation3DEffect(
+                                    .degrees(Double(-clamped * 10.0)),
+                                    axis: (x: 0, y: 1, z: 0),
+                                    perspective: 0.45
+                                )
+                                .offset(x: pullX)
+                        }
+                        .zIndex(100.0 - Double(distance))
+                        .id(card.id)
+                    }
+                }
+                .scrollTargetLayout()
+                .padding(.vertical, 8)
+            }
+            .contentMargins(.horizontal, horizontalInset, for: .scrollContent)
+            .scrollTargetBehavior(.viewAligned)
+            .scrollPosition(id: $selectedCardID)
+            .frame(height: cardHeight + 24)
+
+            // Bottom indicator dots + quick actions
+            HStack(spacing: 10) {
+                if let activeCard {
+                    Button {
+                        onTapBalanceEdit(activeCard)
+                    } label: {
+                        Label("更新餘額", systemImage: "pencil.and.outline")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 6)
+                            .background(.white.opacity(0.14))
                             .foregroundStyle(.white)
                             .clipShape(Capsule())
                     }
-                    Spacer()
+                    .buttonStyle(.plain)
                 }
 
                 Spacer()
 
-                HStack(alignment: .bottom) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(card.name)
-                            .font(.headline)
-                            .foregroundStyle(.white)
-                        if !card.cardNote.isEmpty {
-                            Text(card.cardNote)
-                                .font(.caption2)
-                                .foregroundStyle(.white.opacity(0.85))
+                if cards.count > 1 {
+                    HStack(spacing: 6) {
+                        ForEach(cards, id: \.id) { card in
+                            let isCurrent = (card.id == activeCard?.id)
+                            Button {
+                                withAnimation(.spring(response: 0.36, dampingFraction: 0.84)) {
+                                    selectedCardID = card.id
+                                }
+                            } label: {
+                                Capsule()
+                                    .fill(isCurrent ? Color.white : Color.white.opacity(0.32))
+                                    .frame(width: isCurrent ? 16 : 6, height: 6)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("切換至 \(card.name)")
                         }
-                        Text(CurrencyFormatter.format(card.balance))
-                            .font(.system(size: 26, weight: .bold, design: .rounded))
-                            .foregroundStyle(.white)
-                            .contentTransition(.numericText())
                     }
+                    .animation(.snappy(duration: 0.22), value: activeCard?.id)
+                }
 
-                    Spacer()
+                Spacer()
 
-                    HStack(spacing: 4) {
-                        Text(totalCardsCount > 1 ? "查看全部 \(totalCardsCount) 張" : "管理與更新")
+                NavigationLink {
+                    TransitCardsOverviewView()
+                } label: {
+                    HStack(spacing: 3) {
+                        Text("管理全部")
                         Image(systemName: "chevron.right")
                     }
                     .font(.caption.weight(.semibold))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(.ultraThinMaterial)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 6)
+                    .background(.white.opacity(0.14))
                     .foregroundStyle(.white)
                     .clipShape(Capsule())
                 }
+                .buttonStyle(.plain)
             }
-            .padding(14)
+            .padding(.horizontal, 14)
+            .padding(.bottom, 14)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .shadow(color: .black.opacity(0.10), radius: 8, y: 3)
+        .frame(maxWidth: .infinity)
+        .background(
+            LinearGradient(
+                colors: [
+                    Color(red: 0.09, green: 0.10, blue: 0.13),
+                    Color(red: 0.13, green: 0.14, blue: 0.18)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .shadow(color: .black.opacity(0.16), radius: 12, y: 5)
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width
+        } action: { newWidth in
+            if abs(newWidth - containerWidth) > 1 {
+                containerWidth = newWidth
+            }
+        }
+        .onAppear {
+            syncSelectionIfNeeded()
+        }
+        .onChange(of: cards.map(\.id)) { _, _ in
+            syncSelectionIfNeeded()
+        }
+    }
+
+    private func syncSelectionIfNeeded() {
+        if let id = selectedCardID, cards.contains(where: { $0.id == id }) {
+            return
+        }
+        // Default to the highest-balance card on first open (consistent with prior behavior), then keep user's swipe position.
+        let topCard = cards.max { lhs, rhs in
+            if lhs.balance == rhs.balance {
+                return lhs.sortOrder > rhs.sortOrder
+            }
+            return lhs.balance < rhs.balance
+        }
+        selectedCardID = topCard?.id ?? cards.first?.id
+    }
+}
+
+private struct TransitCarouselCardFace: View {
+    let card: TransitCard
+    let width: CGFloat
+    let height: CGFloat
+    let isSelected: Bool
+
+    var body: some View {
+        ZStack(alignment: .bottomLeading) {
+            TransitCardArtworkView(
+                customImageData: card.customCardImageData,
+                presetStyle: card.presetStyle
+            )
+            .frame(width: width, height: height)
+            .clipped()
+
+            LinearGradient(
+                colors: [.black.opacity(0.08), .black.opacity(0.24), .black.opacity(0.72)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+
+            if !isSelected {
+                Color.black.opacity(0.22)
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack {
+                    Image(systemName: "wave.3.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.75))
+                    Spacer()
+                    if !card.cardNote.isEmpty {
+                        Text(card.cardNote)
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.white.opacity(0.85))
+                            .lineLimit(1)
+                    }
+                }
+
+                Spacer()
+
+                HStack(alignment: .lastTextBaseline) {
+                    Text(card.name)
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Spacer()
+                    Text(CurrencyFormatter.format(card.balance))
+                        .font(.subheadline.weight(.bold).monospacedDigit())
+                        .foregroundStyle(.white.opacity(0.95))
+                        .lineLimit(1)
+                }
+            }
+            .padding(12)
+        }
+        .frame(width: width, height: height)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(.white.opacity(isSelected ? 0.28 : 0.10), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(isSelected ? 0.35 : 0.14), radius: isSelected ? 12 : 4, y: isSelected ? 6 : 2)
     }
 }
 
@@ -929,10 +1138,14 @@ private struct TransitCardBalanceSheet: View {
 }
 
 /// Helper sheet to log an ATM withdrawal or bank-to-cash / bank-to-bank transfer with optional interbank fee.
+/// Transfer principal only adjusts wallet balances; ONLY the optional interbank fee enters 收支明細.
 private struct WalletTransferSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @Environment(ThemeManager.self) private var themeManager
+
+    @Query(sort: \TransactionRecord.date, order: .reverse)
+    private var allTransactions: [TransactionRecord]
 
     let availableWallets: [WalletAccount]
 
@@ -965,10 +1178,14 @@ private struct WalletTransferSheet: View {
         return max(0, Double(feeText.replacingOccurrences(of: ",", with: "")) ?? 0)
     }
 
+    private var recentTransfers: [TransactionRecord] {
+        Array(allTransactions.filter { $0.kind == .transfer && $0.amount < 0 }.prefix(8))
+    }
+
     var body: some View {
         NavigationStack {
             Form {
-                Section("互轉方向（各自獨立入帳／扣款）") {
+                Section("互轉方向（僅調整餘額，不虛增收支）") {
                     Picker("轉出錢包", selection: $fromWalletID) {
                         ForEach(availableWallets) { wallet in
                             Text(wallet.name).tag(UUID?.some(wallet.id))
@@ -1006,9 +1223,38 @@ private struct WalletTransferSheet: View {
                     Text("跨行手續費設定")
                 } footer: {
                     if useInterbankFee && parsedFee > 0, let fromName = fromWallet?.name {
-                        Text("確認後將從「\(fromName)」扣除本金 \(CurrencyFormatter.format(parsedAmount))，並額外記錄一筆「手續費／稅金」\(CurrencyFormatter.format(parsedFee))。")
+                        Text("本金 \(CurrencyFormatter.format(parsedAmount)) 僅調整雙方錢包餘額（不計入收支明細與月消費）；僅將手續費 \(CurrencyFormatter.format(parsedFee)) 記入「\(fromName)」收支明細。")
                     } else {
-                        Text("若非跨行交易（例如本行提款或免手續費），取消勾選上方開關即可不計手續費。")
+                        Text("確認後僅同步調整雙方錢包餘額，不會計入收支明細或虛增月消費／月收入。")
+                    }
+                }
+
+                if !recentTransfers.isEmpty {
+                    Section("最近互轉紀錄（不計入收支明細）") {
+                        ForEach(recentTransfers) { record in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("\(record.displayWalletBadge) ・ \(record.note)")
+                                        .font(.subheadline)
+                                        .lineLimit(1)
+                                    Text(record.date.formatted(date: .numeric, time: .shortened))
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Text(CurrencyFormatter.format(abs(record.amount)))
+                                    .font(.subheadline.weight(.semibold).monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                Button(role: .destructive) {
+                                    deleteTransferPair(outgoing: record)
+                                } label: {
+                                    Label("刪除互轉", systemImage: "trash")
+                                }
+                                .tint(.red)
+                            }
+                        }
                     }
                 }
             }
@@ -1060,38 +1306,43 @@ private struct WalletTransferSheet: View {
 
     private func saveTransfer() {
         guard let from = fromWallet, let to = toWallet, parsedAmount > 0 else { return }
+        let groupID = UUID()
 
+        // Principal legs use `.transfer` with signed amounts: adjust wallet balances without inflating 收支明細.
         let outRecord = TransactionRecord(
             walletType: from.walletType,
-            kind: .expense,
-            amount: parsedAmount,
+            kind: .transfer,
+            amount: -parsedAmount,
             date: date,
-            categoryName: "其他支出",
+            categoryName: "錢包互轉",
             categoryIcon: "arrow.up.right.circle.fill",
             isTransport: false,
             note: "轉至\(to.name)：\(note)",
             merchant: "錢包互轉",
             source: .manual,
             walletAccountID: from.id,
-            walletNameSnapshot: from.name
+            walletNameSnapshot: from.name,
+            transferGroupID: groupID
         )
         let inRecord = TransactionRecord(
             walletType: to.walletType,
-            kind: .income,
+            kind: .transfer,
             amount: parsedAmount,
             date: date,
-            categoryName: "其他收入",
+            categoryName: "錢包互轉",
             categoryIcon: "arrow.down.left.circle.fill",
             isTransport: false,
             note: "來自\(from.name)：\(note)",
             merchant: "錢包互轉",
             source: .manual,
             walletAccountID: to.id,
-            walletNameSnapshot: to.name
+            walletNameSnapshot: to.name,
+            transferGroupID: groupID
         )
         modelContext.insert(outRecord)
         modelContext.insert(inRecord)
 
+        // Only the optional interbank fee is recorded as a real `.expense` in 收支明細.
         if useInterbankFee && parsedFee > 0 {
             let feeRecord = TransactionRecord(
                 walletType: from.walletType,
@@ -1105,12 +1356,32 @@ private struct WalletTransferSheet: View {
                 merchant: from.name,
                 source: .manual,
                 walletAccountID: from.id,
-                walletNameSnapshot: from.name
+                walletNameSnapshot: from.name,
+                transferGroupID: groupID
             )
             modelContext.insert(feeRecord)
         }
 
         try? modelContext.save()
         dismiss()
+    }
+
+    private func deleteTransferPair(outgoing: TransactionRecord) {
+        if let groupID = outgoing.transferGroupID {
+            for record in allTransactions where record.kind == .transfer && record.transferGroupID == groupID {
+                modelContext.delete(record)
+            }
+        } else {
+            if let matchingIn = allTransactions.first(where: {
+                $0.kind == .transfer &&
+                $0.amount > 0 &&
+                abs($0.amount - abs(outgoing.amount)) < 0.001 &&
+                abs($0.date.timeIntervalSince(outgoing.date)) <= 5.0
+            }) {
+                modelContext.delete(matchingIn)
+            }
+            modelContext.delete(outgoing)
+        }
+        try? modelContext.save()
     }
 }

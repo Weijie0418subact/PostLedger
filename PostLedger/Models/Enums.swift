@@ -53,14 +53,21 @@ enum TransactionKind: String, CaseIterable, Codable, Sendable, Identifiable, App
     case expense
     case income
     case reconciliation
+    case transfer
 
     var id: String { rawValue }
+
+    /// Kinds visible in the regular income/expense ledger filter menu.
+    static var ledgerFilterCases: [TransactionKind] {
+        [.expense, .income, .reconciliation]
+    }
 
     var displayName: String {
         switch self {
         case .expense: "支出"
         case .income: "收入"
         case .reconciliation: "校正回歸"
+        case .transfer: "錢包互轉"
         }
     }
 
@@ -72,7 +79,8 @@ enum TransactionKind: String, CaseIterable, Codable, Sendable, Identifiable, App
         [
             .expense: DisplayRepresentation(title: "支出"),
             .income: DisplayRepresentation(title: "收入"),
-            .reconciliation: DisplayRepresentation(title: "校正回歸")
+            .reconciliation: DisplayRepresentation(title: "校正回歸"),
+            .transfer: DisplayRepresentation(title: "錢包互轉")
         ]
     }
 }
@@ -89,7 +97,7 @@ enum TransactionSource: String, CaseIterable, Codable, Sendable, Identifiable {
     var displayName: String {
         switch self {
         case .manual: "手動輸入"
-        case .postShortcut: "行動郵局捷徑"
+        case .postShortcut: "銀行通知捷徑"
         case .invoice: "載具發票"
         case .reconciliation: "餘額校正"
         }
@@ -101,6 +109,79 @@ enum TransactionSource: String, CaseIterable, Codable, Sendable, Identifiable {
         case .postShortcut: "bolt.badge.checkmark.fill"
         case .invoice: "doc.text.viewfinder"
         case .reconciliation: "slider.horizontal.3"
+        }
+    }
+}
+
+/// Supported banks for iOS Shortcuts push-notification auto-capture.
+enum SupportedShortcutBank: String, CaseIterable, Codable, Sendable, Identifiable, AppEnum {
+    case auto
+    case postOffice
+    case ctbc
+    case sinopac
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .auto: "自動偵測（郵局／中信／永豐）"
+        case .postOffice: "中華郵政（行動郵局）"
+        case .ctbc: "中國信託（中信銀）"
+        case .sinopac: "永豐銀行（永豐銀／DAWHO）"
+        }
+    }
+
+    var shortName: String {
+        switch self {
+        case .auto: "自動偵測"
+        case .postOffice: "中華郵政"
+        case .ctbc: "中國信託"
+        case .sinopac: "永豐銀行"
+        }
+    }
+
+    var defaultWalletName: String {
+        switch self {
+        case .auto, .postOffice: "中華郵政"
+        case .ctbc: "中國信託"
+        case .sinopac: "永豐銀行"
+        }
+    }
+
+    var walletNameKeywords: [String] {
+        switch self {
+        case .auto: []
+        case .postOffice: ["郵局", "郵政", "中華郵政", "post"]
+        case .ctbc: ["中信", "中國信託", "ctbc", "home bank", "homebank"]
+        case .sinopac: ["永豐", "大戶", "dawho", "sinopac"]
+        }
+    }
+
+    static var typeDisplayRepresentation: TypeDisplayRepresentation {
+        TypeDisplayRepresentation(name: "來源銀行")
+    }
+
+    static var caseDisplayRepresentations: [SupportedShortcutBank: DisplayRepresentation] {
+        [
+            .auto: DisplayRepresentation(title: "自動偵測（郵局／中信／永豐）"),
+            .postOffice: DisplayRepresentation(title: "中華郵政（行動郵局）"),
+            .ctbc: DisplayRepresentation(title: "中國信託（中信銀）"),
+            .sinopac: DisplayRepresentation(title: "永豐銀行（永豐銀／DAWHO）")
+        ]
+    }
+}
+
+/// Ticket discount category for Transport quick ticket entry.
+enum TicketDiscountType: String, CaseIterable, Codable, Sendable, Identifiable {
+    case student
+    case earlyBird
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .student: "學生優惠"
+        case .earlyBird: "早鳥優惠"
         }
     }
 }

@@ -64,4 +64,73 @@ final class PostNotificationParserTests: XCTestCase {
         )
         XCTAssertNil(parsed)
     }
+
+    func testParsesCTBCTransferOutIgnoresAccountBalance() {
+        let parsed = PostNotificationParser.parse(
+            title: "中國信託 Home Bank",
+            body: "您尾數1234之臺幣活儲帳戶於2026/12/15 14:20轉出TWD 1,500元，帳戶餘額TWD 25,000元。"
+        )
+        XCTAssertNotNil(parsed)
+        XCTAssertEqual(parsed?.detectedBank, .ctbc)
+        XCTAssertEqual(parsed?.kind, .expense)
+        XCTAssertEqual(parsed?.amount ?? -1, 1500, accuracy: 0.001)
+        XCTAssertEqual(parsed?.accountTail, "1234")
+    }
+
+    func testParsesCTBCCardPurchaseAndRefund() {
+        let purchase = PostNotificationParser.parse(
+            title: "中國信託消費通知",
+            body: "您尾號8899的中國信託卡於12/15 18:45在台灣高鐵刷卡消費NT$900元。"
+        )
+        XCTAssertNotNil(purchase)
+        XCTAssertEqual(purchase?.detectedBank, .ctbc)
+        XCTAssertEqual(purchase?.kind, .expense)
+        XCTAssertEqual(purchase?.amount ?? -1, 900, accuracy: 0.001)
+        XCTAssertEqual(purchase?.accountTail, "8899")
+        XCTAssertEqual(purchase?.suggestedCategory, "高鐵")
+        XCTAssertEqual(purchase?.isTransport, true)
+
+        let refund = PostNotificationParser.parse(
+            title: "中國信託通知",
+            body: "卡號末四碼8899消費退刷NT$320元。"
+        )
+        XCTAssertNotNil(refund)
+        XCTAssertEqual(refund?.detectedBank, .ctbc)
+        XCTAssertEqual(refund?.kind, .income)
+        XCTAssertEqual(refund?.amount ?? -1, 320, accuracy: 0.001)
+    }
+
+    func testParsesSinoPacAndDAWHONotifications() {
+        let transferOut = PostNotificationParser.parse(
+            title: "永豐銀行",
+            body: "【永豐銀行】您帳號***5678於2026/12/15 15:30轉出TWD 2,000元，手續費0元，帳戶餘額TWD 30,000元。"
+        )
+        XCTAssertNotNil(transferOut)
+        XCTAssertEqual(transferOut?.detectedBank, .sinopac)
+        XCTAssertEqual(transferOut?.kind, .expense)
+        XCTAssertEqual(transferOut?.amount ?? -1, 2000, accuracy: 0.001)
+        XCTAssertEqual(transferOut?.accountTail, "5678")
+        XCTAssertNotEqual(transferOut?.suggestedCategory, "手續費／稅金")
+
+        let dawhoIncome = PostNotificationParser.parse(
+            title: "DAWHO 通知",
+            body: "【DAWHO】您的臺幣帳戶末四碼9012於12/15 11:20入帳NT$15,000元。"
+        )
+        XCTAssertNotNil(dawhoIncome)
+        XCTAssertEqual(dawhoIncome?.detectedBank, .sinopac)
+        XCTAssertEqual(dawhoIncome?.kind, .income)
+        XCTAssertEqual(dawhoIncome?.amount ?? -1, 15000, accuracy: 0.001)
+        XCTAssertEqual(dawhoIncome?.accountTail, "9012")
+
+        let cardSpend = PostNotificationParser.parse(
+            title: "永豐信用卡",
+            body: "卡號末四碼4321於2026/12/15 19:05在全聯福利中心刷卡消費TWD 486元。"
+        )
+        XCTAssertNotNil(cardSpend)
+        XCTAssertEqual(cardSpend?.detectedBank, .sinopac)
+        XCTAssertEqual(cardSpend?.kind, .expense)
+        XCTAssertEqual(cardSpend?.amount ?? -1, 486, accuracy: 0.001)
+        XCTAssertEqual(cardSpend?.merchant, "全聯福利中心")
+        XCTAssertEqual(cardSpend?.suggestedCategory, "日用品")
+    }
 }

@@ -26,6 +26,7 @@ struct TransactionEditorView: View {
     @State private var merchant: String
     @State private var note: String
     @State private var markReviewed: Bool
+    @State private var includeInIncomeExpense: Bool
 
     init(initialWallet: WalletType = .cash, existingTransaction: TransactionRecord? = nil) {
         self.existingTransaction = existingTransaction
@@ -35,12 +36,13 @@ struct TransactionEditorView: View {
             _selectedWalletAccountID = State(initialValue: tx.walletAccountID)
             _fallbackWalletType = State(initialValue: tx.walletType)
             _kind = State(initialValue: tx.kind)
-            _amountText = State(initialValue: tx.kind == .reconciliation ? String(tx.amount) : String(format: "%.0f", abs(tx.amount)))
+            _amountText = State(initialValue: (tx.kind == .reconciliation || tx.kind == .transfer) ? String(tx.amount) : String(format: "%.0f", abs(tx.amount)))
             _date = State(initialValue: tx.date)
             _selectedCategoryName = State(initialValue: tx.categoryName)
             _merchant = State(initialValue: tx.merchant)
             _note = State(initialValue: tx.note)
             _markReviewed = State(initialValue: !tx.needsReview)
+            _includeInIncomeExpense = State(initialValue: !tx.isExcludedFromIncomeExpense)
         } else {
             self.initialWalletType = initialWallet
             self.initialAccountID = nil
@@ -53,6 +55,7 @@ struct TransactionEditorView: View {
             _merchant = State(initialValue: "")
             _note = State(initialValue: "")
             _markReviewed = State(initialValue: true)
+            _includeInIncomeExpense = State(initialValue: true)
         }
     }
 
@@ -69,6 +72,7 @@ struct TransactionEditorView: View {
         _merchant = State(initialValue: "")
         _note = State(initialValue: "")
         _markReviewed = State(initialValue: true)
+        _includeInIncomeExpense = State(initialValue: true)
     }
 
     private var activeWallets: [WalletAccount] {
@@ -106,7 +110,7 @@ struct TransactionEditorView: View {
         NavigationStack {
             Form {
                 if let raw = existingTransaction?.rawNotificationText, !raw.isEmpty {
-                    Section("行動郵局原始通知內容") {
+                    Section("銀行原始通知內容") {
                         Text(raw)
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -116,20 +120,27 @@ struct TransactionEditorView: View {
                 }
 
                 Section("錢包與收支類型") {
-                    if !activeWallets.isEmpty {
-                        Picker("錢包帳戶", selection: $selectedWalletAccountID) {
-                            ForEach(activeWallets) { wallet in
-                                Label(wallet.name, systemImage: wallet.walletType.iconName)
-                                    .tag(UUID?.some(wallet.id))
+                    if existingTransaction?.isExcludedFromIncomeExpense == true || !includeInIncomeExpense {
+                        Toggle("加入統計支出收入", isOn: $includeInIncomeExpense)
+                            .tint(themeManager.buttonColor)
+                    }
+
+                    if includeInIncomeExpense {
+                        if !activeWallets.isEmpty {
+                            Picker("錢包帳戶", selection: $selectedWalletAccountID) {
+                                ForEach(activeWallets) { wallet in
+                                    Label(wallet.name, systemImage: wallet.walletType.iconName)
+                                        .tag(UUID?.some(wallet.id))
+                                }
                             }
-                        }
-                    } else {
-                        Picker("錢包", selection: $fallbackWalletType) {
-                            ForEach(WalletType.allCases) { wallet in
-                                Text(wallet.displayName).tag(wallet)
+                        } else {
+                            Picker("錢包", selection: $fallbackWalletType) {
+                                ForEach(WalletType.allCases) { wallet in
+                                    Text(wallet.displayName).tag(wallet)
+                                }
                             }
+                            .pickerStyle(.segmented)
                         }
-                        .pickerStyle(.segmented)
                     }
 
                     if existingTransaction?.kind == .reconciliation {
@@ -263,10 +274,11 @@ struct TransactionEditorView: View {
 
         if let tx = existingTransaction {
             tx.walletType = walletType
-            tx.walletAccountID = resolvedWallet?.id
-            tx.walletNameSnapshot = resolvedWallet?.name ?? walletType.shortName
+            tx.walletAccountID = includeInIncomeExpense ? resolvedWallet?.id : nil
+            tx.walletNameSnapshot = includeInIncomeExpense ? (resolvedWallet?.name ?? walletType.shortName) : "僅計交通"
+            tx.excludeFromIncomeExpense = !includeInIncomeExpense
             tx.kind = kind
-            tx.amount = (kind == .reconciliation) ? amount : abs(amount)
+            tx.amount = (kind == .reconciliation || kind == .transfer) ? amount : abs(amount)
             tx.date = date
             tx.categoryName = (kind == .reconciliation) ? "校正回歸" : selectedCategoryName
             tx.categoryIcon = icon
@@ -286,8 +298,9 @@ struct TransactionEditorView: View {
                 note: note.trimmingCharacters(in: .whitespacesAndNewlines),
                 merchant: merchant.trimmingCharacters(in: .whitespacesAndNewlines),
                 source: .manual,
-                walletAccountID: resolvedWallet?.id,
-                walletNameSnapshot: resolvedWallet?.name ?? walletType.shortName
+                walletAccountID: includeInIncomeExpense ? resolvedWallet?.id : nil,
+                walletNameSnapshot: includeInIncomeExpense ? (resolvedWallet?.name ?? walletType.shortName) : "僅計交通",
+                excludeFromIncomeExpense: !includeInIncomeExpense
             )
             modelContext.insert(record)
         }

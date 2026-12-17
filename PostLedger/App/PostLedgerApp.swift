@@ -58,16 +58,35 @@ struct PostLedgerApp: App {
         let context = sharedContainer.modelContainer.mainContext
 
         switch url.host?.lowercased() {
-        case "import-post":
+        case "import-post", "import-bank":
             let title = queryItems["title"]
             let body = queryItems["body"] ?? queryItems["text"] ?? ""
+            let bankParam = (queryItems["bank"] ?? "").lowercased()
+            let preferredBank: SupportedShortcutBank
+            switch bankParam {
+            case "post", "postoffice", "郵局", "中華郵政":
+                preferredBank = .postOffice
+            case "ctbc", "中信", "中國信託":
+                preferredBank = .ctbc
+            case "sinopac", "dawho", "永豐", "永豐銀", "永豐銀行":
+                preferredBank = .sinopac
+            default:
+                preferredBank = .auto
+            }
+
             guard !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                urlFeedbackMessage = "未收到行動郵局通知內容。"
+                urlFeedbackMessage = "未收到銀行推播通知內容。"
                 return
             }
-            if let outcome = PostNotificationParser.importNotification(title: title, body: body, receivedAt: .now, in: context) {
+            if let outcome = PostNotificationParser.importNotification(
+                title: title,
+                body: body,
+                receivedAt: .now,
+                preferredBank: preferredBank,
+                in: context
+            ) {
                 if outcome.wasDuplicate {
-                    urlFeedbackMessage = "已忽略重複的行動郵局通知。"
+                    urlFeedbackMessage = "已忽略重複的銀行通知。"
                 } else {
                     urlFeedbackMessage = "已自動入帳至「\(outcome.record.displayWalletBadge)」：\(outcome.record.kind.displayName) \(CurrencyFormatter.format(outcome.record.amount))（\(outcome.record.categoryName)）"
                 }
@@ -79,7 +98,8 @@ struct PostLedgerApp: App {
             guard let amountStr = queryItems["amount"], let amount = Double(amountStr), amount > 0 else { return }
             let wallet = WalletType(rawValue: queryItems["wallet"] ?? "") ?? .cash
             let kind = TransactionKind(rawValue: queryItems["kind"] ?? "") ?? .expense
-            let category = queryItems["category"] ?? (kind == .income ? "其他收入" : "其他支出")
+            let effectiveKind: TransactionKind = (kind == .reconciliation || kind == .transfer) ? .expense : kind
+            let category = queryItems["category"] ?? (effectiveKind == .income ? "其他收入" : "其他支出")
             let note = queryItems["note"] ?? ""
 
             let wallets = (try? context.fetch(FetchDescriptor<WalletAccount>(
@@ -95,7 +115,7 @@ struct PostLedgerApp: App {
             let matched = categories.first(where: { $0.name == category })
             let record = TransactionRecord(
                 walletType: wallet,
-                kind: kind == .reconciliation ? .expense : kind,
+                kind: effectiveKind,
                 amount: amount,
                 date: .now,
                 categoryName: category,

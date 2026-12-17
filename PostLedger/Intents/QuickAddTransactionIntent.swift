@@ -32,7 +32,7 @@ struct QuickAddTransactionIntent: AppIntent {
         let context = AppContainer.shared.modelContainer.mainContext
         AppContainer.shared.seedDefaultsIfNeeded(context: context)
 
-        let effectiveKind: TransactionKind = (kind == .reconciliation) ? .expense : kind
+        let effectiveKind: TransactionKind = (kind == .reconciliation || kind == .transfer) ? .expense : kind
         let resolvedCategoryName: String
         if categoryName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             resolvedCategoryName = effectiveKind == .income ? "其他收入" : "其他支出"

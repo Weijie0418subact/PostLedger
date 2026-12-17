@@ -1,6 +1,13 @@
 import SwiftData
 import SwiftUI
 
+private enum LedgerPeriodMode: String, CaseIterable, Identifiable {
+    case month = "月明細"
+    case week = "週明細"
+
+    var id: String { rawValue }
+}
+
 struct TransactionListView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(ThemeManager.self) private var themeManager
@@ -14,7 +21,9 @@ struct TransactionListView: View {
     @Query
     private var invoices: [InvoiceRecord]
 
+    @State private var periodMode: LedgerPeriodMode = .month
     @State private var selectedMonthDate: Date = Self.startOfMonth(for: .now)
+    @State private var selectedWeekAnchorDate: Date = .now
     @State private var selectedWalletAccountID: UUID? = nil
     @State private var selectedWalletTypeFallback: WalletType? = nil
     @State private var selectedKind: TransactionKind? = nil
@@ -22,6 +31,7 @@ struct TransactionListView: View {
     @State private var searchText = ""
     @State private var showAddSheet = false
     @State private var showMonthPicker = false
+    @State private var showWeekPicker = false
     @State private var editingRecord: TransactionRecord?
 
     private var activeWallets: [WalletAccount] {
@@ -32,14 +42,34 @@ struct TransactionListView: View {
         return banks + cash
     }
 
-    private var monthFilteredTransactions: [TransactionRecord] {
+    private var currentWeekBounds: (start: Date, endExclusive: Date, sunday: Date, weekOfYear: Int, yearForWeekOfYear: Int) {
+        WalletBalanceService.weekBounds(containing: selectedWeekAnchorDate)
+    }
+
+    private var isViewingCurrentWeek: Bool {
+        let todayBounds = WalletBalanceService.weekBounds(containing: .now)
+        return Calendar.current.isDate(currentWeekBounds.start, inSameDayAs: todayBounds.start)
+    }
+
+    private var periodFilteredTransactions: [TransactionRecord] {
         let calendar = Calendar.current
         let targetComps = calendar.dateComponents([.year, .month], from: selectedMonthDate)
+        let weekBounds = currentWeekBounds
 
         return transactions.filter { record in
-            let comps = calendar.dateComponents([.year, .month], from: record.date)
-            guard comps.year == targetComps.year && comps.month == targetComps.month else {
-                return false
+            // Exclude internal wallet-to-wallet transfer legs and transport-only (non-ledger) tickets.
+            guard record.isVisibleInLedger else { return false }
+
+            switch periodMode {
+            case .month:
+                let comps = calendar.dateComponents([.year, .month], from: record.date)
+                guard comps.year == targetComps.year && comps.month == targetComps.month else {
+                    return false
+                }
+            case .week:
+                guard record.date >= weekBounds.start && record.date < weekBounds.endExclusive else {
+                    return false
+                }
             }
 
             if let selectedWalletAccountID,
@@ -65,16 +95,46 @@ struct TransactionListView: View {
         }
     }
 
-    private var monthlyTotalExpense: Double {
-        monthFilteredTransactions
-            .filter { $0.kind == .expense }
+    private var periodTotalExpense: Double {
+        periodFilteredTransactions
+            .filter(\.countsAsLedgerExpense)
             .reduce(0.0) { $0 + abs($1.amount) }
     }
 
-    private var monthlyTotalIncome: Double {
-        monthFilteredTransactions
-            .filter { $0.kind == .income }
+    private var periodTotalIncome: Double {
+        periodFilteredTransactions
+            .filter(\.countsAsLedgerIncome)
             .reduce(0.0) { $0 + abs($1.amount) }
+    }
+
+    private struct DailyWeekBucket: Identifiable {
+        let id: Int
+        let date: Date
+        let weekdayLabel: String
+        let dayNumber: Int
+        let expense: Double
+        let isToday: Bool
+    }
+
+    private var weeklyDailyBuckets: [DailyWeekBucket] {
+        let cal = WalletBalanceService.mondayStartCalendar()
+        let start = currentWeekBounds.start
+        let weekdayLabels = ["一", "二", "三", "四", "五", "六", "日"]
+
+        return (0..<7).map { offset in
+            let dayDate = cal.date(byAdding: .day, value: offset, to: start) ?? start
+            let dayExpense = periodFilteredTransactions
+                .filter { $0.countsAsLedgerExpense && cal.isDate($0.date, inSameDayAs: dayDate) }
+                .reduce(0.0) { $0 + abs($1.amount) }
+            return DailyWeekBucket(
+                id: offset,
+                date: dayDate,
+                weekdayLabel: weekdayLabels[offset],
+                dayNumber: cal.component(.day, from: dayDate),
+                expense: dayExpense,
+                isToday: cal.isDateInToday(dayDate)
+            )
+        }
     }
 
     private var selectedWalletLabel: String {
@@ -90,22 +150,31 @@ struct TransactionListView: View {
 
     private var groupedDays: [(day: Date, items: [TransactionRecord])] {
         let calendar = Calendar.current
-        let grouped = Dictionary(grouping: monthFilteredTransactions) { calendar.startOfDay(for: $0.date) }
+        let grouped = Dictionary(grouping: periodFilteredTransactions) { calendar.startOfDay(for: $0.date) }
         return grouped
             .map { (day: $0.key, items: $0.value.sorted { $0.date > $1.date }) }
             .sorted { $0.day > $1.day }
     }
 
+    private var activePeriodEmptyTitle: String {
+        switch periodMode {
+        case .month:
+            "\(monthTitle(selectedMonthDate)) 無符合明細"
+        case .week:
+            "\(weekRangeTitle(bounds: currentWeekBounds)) 無符合明細"
+        }
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                monthAndFilterHeader
+                periodAndFilterHeader
 
-                if monthFilteredTransactions.isEmpty {
+                if periodFilteredTransactions.isEmpty {
                     ContentUnavailableView(
-                        "\(monthTitle(selectedMonthDate)) 無符合明細",
+                        activePeriodEmptyTitle,
                         systemImage: "tray",
-                        description: Text("點擊右上角「＋」新增記帳，或切換月份／調整篩選條件。")
+                        description: Text("點擊右上角「＋」新增記帳，或切換\(periodMode == .month ? "月份" : "週次")／調整篩選條件。")
                     )
                 } else {
                     List {
@@ -173,70 +242,134 @@ struct TransactionListView: View {
             .sheet(isPresented: $showMonthPicker) {
                 MonthYearPickerSheet(selectedMonthDate: $selectedMonthDate)
             }
+            .sheet(isPresented: $showWeekPicker) {
+                WeekPickerSheet(selectedWeekAnchorDate: $selectedWeekAnchorDate)
+            }
         }
     }
 
-    private var monthAndFilterHeader: some View {
+    private var periodAndFilterHeader: some View {
         VStack(spacing: 10) {
-            // Interactive Month Switcher <-  <月份>  -> + Monthly Total Expense
+            Picker("明細週期", selection: $periodMode) {
+                ForEach(LedgerPeriodMode.allCases) { mode in
+                    Text(mode.rawValue).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            // Interactive Month or Week Switcher + Totals
             VStack(spacing: 10) {
                 HStack {
                     Button {
-                        shiftMonth(by: -1)
+                        if periodMode == .month {
+                            shiftMonth(by: -1)
+                        } else {
+                            shiftWeek(by: -1)
+                        }
                     } label: {
                         Image(systemName: "chevron.left.circle.fill")
                             .font(.title2)
                             .foregroundStyle(themeManager.arrowColor)
                     }
-                    .accessibilityLabel("上個月")
+                    .accessibilityLabel(periodMode == .month ? "上個月" : "上一週")
 
                     Spacer()
 
-                    Button {
-                        showMonthPicker = true
-                    } label: {
-                        HStack(spacing: 5) {
-                            Text(monthTitle(selectedMonthDate))
-                                .font(.headline.weight(.bold))
-                            Image(systemName: "chevron.down.circle")
-                                .font(.caption)
-                                .foregroundStyle(themeManager.arrowColor)
+                    if periodMode == .month {
+                        Button {
+                            showMonthPicker = true
+                        } label: {
+                            HStack(spacing: 5) {
+                                Text(monthTitle(selectedMonthDate))
+                                    .font(.headline.weight(.bold))
+                                Image(systemName: "chevron.down.circle")
+                                    .font(.caption)
+                                    .foregroundStyle(themeManager.arrowColor)
+                            }
                         }
+                        .buttonStyle(.plain)
+                    } else {
+                        Button {
+                            showWeekPicker = true
+                        } label: {
+                            VStack(spacing: 2) {
+                                HStack(spacing: 5) {
+                                    Text(weekRangeTitle(bounds: currentWeekBounds))
+                                        .font(.subheadline.weight(.bold))
+                                    Image(systemName: "chevron.down.circle")
+                                        .font(.caption)
+                                        .foregroundStyle(themeManager.arrowColor)
+                                }
+                                HStack(spacing: 6) {
+                                    Text("\(String(currentWeekBounds.yearForWeekOfYear)) 年 第 \(currentWeekBounds.weekOfYear) 週")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                    if isViewingCurrentWeek {
+                                        Text("本週")
+                                            .font(.caption2.bold())
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 1)
+                                            .background(themeManager.primaryColor.opacity(0.16))
+                                            .foregroundStyle(themeManager.primaryColor)
+                                            .clipShape(Capsule())
+                                    }
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
 
                     Spacer()
 
                     Button {
-                        shiftMonth(by: 1)
+                        if periodMode == .month {
+                            shiftMonth(by: 1)
+                        } else {
+                            shiftWeek(by: 1)
+                        }
                     } label: {
                         Image(systemName: "chevron.right.circle.fill")
                             .font(.title2)
                             .foregroundStyle(themeManager.arrowColor)
                     }
-                    .accessibilityLabel("下個月")
+                    .accessibilityLabel(periodMode == .month ? "下個月" : "下一週")
                 }
 
                 HStack(alignment: .lastTextBaseline) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("本月總消費")
+                        Text(periodMode == .month ? "本月總消費" : "本週總消費")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        Text(CurrencyFormatter.format(monthlyTotalExpense))
+                        Text(CurrencyFormatter.format(periodTotalExpense))
                             .font(.title3.bold().monospacedDigit())
                             .foregroundStyle(.red)
                     }
 
                     Spacer()
 
+                    if periodMode == .week && !isViewingCurrentWeek {
+                        Button("回本週") {
+                            selectedWeekAnchorDate = .now
+                        }
+                        .font(.caption2.weight(.semibold))
+                        .buttonStyle(.bordered)
+                        .tint(themeManager.buttonColor)
+                    }
+
+                    Spacer()
+
                     VStack(alignment: .trailing, spacing: 2) {
-                        Text("本月總收入")
+                        Text(periodMode == .month ? "本月總收入" : "本週總收入")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        Text(CurrencyFormatter.format(monthlyTotalIncome))
+                        Text(CurrencyFormatter.format(periodTotalIncome))
                             .font(.subheadline.weight(.semibold).monospacedDigit())
                             .foregroundStyle(.green)
                     }
+                }
+
+                if periodMode == .week {
+                    weeklyDailyBreakdownStrip
                 }
             }
             .padding(12)
@@ -268,7 +401,7 @@ struct TransactionListView: View {
 
                 Menu {
                     Button("全部類型") { selectedKind = nil }
-                    ForEach(TransactionKind.allCases) { kind in
+                    ForEach(TransactionKind.ledgerFilterCases) { kind in
                         Button(kind.displayName) { selectedKind = kind }
                     }
                 } label: {
@@ -288,7 +421,7 @@ struct TransactionListView: View {
 
                 Spacer()
 
-                Text("\(monthFilteredTransactions.count) 筆")
+                Text("\(periodFilteredTransactions.count) 筆")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -298,9 +431,54 @@ struct TransactionListView: View {
         .background(Color(.systemGroupedBackground))
     }
 
+    private var weeklyDailyBreakdownStrip: some View {
+        let buckets = weeklyDailyBuckets
+        let maxExpense = max(buckets.map(\.expense).max() ?? 0, 1)
+
+        return HStack(spacing: 4) {
+            ForEach(buckets) { bucket in
+                let ratio = bucket.expense > 0 ? max(0.14, bucket.expense / maxExpense) : 0.0
+                VStack(spacing: 3) {
+                    ZStack(alignment: .bottom) {
+                        Capsule()
+                            .fill(Color(.tertiarySystemFill))
+                            .frame(width: 8, height: 24)
+                        if bucket.expense > 0 {
+                            Capsule()
+                                .fill(bucket.isToday ? themeManager.primaryColor : themeManager.chartColor.opacity(0.78))
+                                .frame(width: 8, height: CGFloat(24.0 * ratio))
+                        }
+                    }
+
+                    Text(bucket.weekdayLabel)
+                        .font(.caption2.weight(bucket.isToday ? .bold : .medium))
+                        .foregroundStyle(bucket.isToday ? themeManager.primaryColor : .secondary)
+
+                    Text(bucket.expense > 0 ? compactAmount(bucket.expense) : "—")
+                        .font(.system(size: 9, weight: .medium, design: .rounded).monospacedDigit())
+                        .foregroundStyle(bucket.expense > 0 ? .primary : .tertiary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 4)
+                .background(bucket.isToday ? themeManager.primaryColor.opacity(0.08) : Color.clear)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            }
+        }
+        .padding(.top, 2)
+    }
+
+    private func compactAmount(_ value: Double) -> String {
+        if value >= 10000 {
+            return String(format: "%.1f萬", value / 10000)
+        }
+        return "$\(Int(value.rounded()))"
+    }
+
     private func daySectionHeader(date: Date, items: [TransactionRecord]) -> some View {
-        let dayExpense = items.filter { $0.kind == .expense }.reduce(0.0) { $0 + abs($1.amount) }
-        let dayIncome = items.filter { $0.kind == .income }.reduce(0.0) { $0 + abs($1.amount) }
+        let dayExpense = items.filter(\.countsAsLedgerExpense).reduce(0.0) { $0 + abs($1.amount) }
+        let dayIncome = items.filter(\.countsAsLedgerIncome).reduce(0.0) { $0 + abs($1.amount) }
 
         return HStack {
             Text(date.formatted(.dateTime.year().month().day().weekday()))
@@ -324,9 +502,31 @@ struct TransactionListView: View {
         }
     }
 
+    private func shiftWeek(by offset: Int) {
+        if let updated = Calendar.current.date(byAdding: .day, value: offset * 7, to: selectedWeekAnchorDate) {
+            selectedWeekAnchorDate = updated
+        }
+    }
+
     private func monthTitle(_ date: Date) -> String {
         let comps = Calendar.current.dateComponents([.year, .month], from: date)
         return "\(comps.year ?? 2026) 年 \(comps.month ?? 1) 月"
+    }
+
+    private func weekRangeTitle(
+        bounds: (start: Date, endExclusive: Date, sunday: Date, weekOfYear: Int, yearForWeekOfYear: Int)
+    ) -> String {
+        let cal = Calendar.current
+        let sComps = cal.dateComponents([.year, .month, .day], from: bounds.start)
+        let eComps = cal.dateComponents([.year, .month, .day], from: bounds.sunday)
+        let sm = sComps.month ?? 1
+        let sd = sComps.day ?? 1
+        let em = eComps.month ?? 1
+        let ed = eComps.day ?? 1
+        if sComps.year != eComps.year {
+            return "\(sComps.year ?? 2026)/\(sm)/\(sd) – \(eComps.year ?? 2026)/\(em)/\(ed)"
+        }
+        return "\(sm)/\(sd) (一) – \(em)/\(ed) (日)"
     }
 
     private static func startOfMonth(for date: Date) -> Date {
@@ -345,6 +545,62 @@ struct TransactionListView: View {
         }
         modelContext.delete(record)
         try? modelContext.save()
+    }
+}
+
+private struct WeekPickerSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(ThemeManager.self) private var themeManager
+
+    @Binding var selectedWeekAnchorDate: Date
+    @State private var draftDate: Date = .now
+
+    private var previewBounds: (start: Date, endExclusive: Date, sunday: Date, weekOfYear: Int, yearForWeekOfYear: Int) {
+        WalletBalanceService.weekBounds(containing: draftDate)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("點選任一天以切換至該週（週一至週日）") {
+                    DatePicker("選擇日期", selection: $draftDate, displayedComponents: [.date])
+                        .datePickerStyle(.graphical)
+                        .tint(themeManager.buttonColor)
+                }
+
+                Section {
+                    HStack {
+                        Text("對應週期")
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text("\(previewBounds.start.formatted(.dateTime.month().day())) – \(previewBounds.sunday.formatted(.dateTime.month().day()))")
+                            .fontWeight(.semibold)
+                    }
+
+                    Button("跳至本週") {
+                        draftDate = .now
+                    }
+                    .tint(themeManager.buttonColor)
+                }
+            }
+            .navigationTitle("選擇週次")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("確定") {
+                        selectedWeekAnchorDate = draftDate
+                        dismiss()
+                    }
+                    .tint(themeManager.buttonColor)
+                }
+            }
+            .onAppear {
+                draftDate = selectedWeekAnchorDate
+            }
+        }
     }
 }
 
@@ -415,15 +671,29 @@ struct TransactionRowView: View {
     let record: TransactionRecord
 
     private var badgeColor: Color {
-        record.walletType == .bank ? themeManager.bankCardColor : themeManager.cashCardColor
+        if record.isExcludedFromIncomeExpense {
+            return .indigo
+        }
+        return record.walletType == .bank ? themeManager.bankCardColor : themeManager.cashCardColor
     }
 
     private var amountColor: Color {
-        switch record.kind {
-        case .income: .green
-        case .expense: .primary
-        case .reconciliation: record.amount >= 0 ? .teal : .orange
+        if record.isExcludedFromIncomeExpense {
+            return .indigo
         }
+        switch record.kind {
+        case .income: return .green
+        case .expense: return .primary
+        case .reconciliation: return record.amount >= 0 ? .teal : .orange
+        case .transfer: return .secondary
+        }
+    }
+
+    private var displayedAmountText: String {
+        if record.isExcludedFromIncomeExpense {
+            return CurrencyFormatter.format(abs(record.amount))
+        }
+        return CurrencyFormatter.format(record.signedImpact, showSign: true)
     }
 
     var body: some View {
@@ -482,7 +752,7 @@ struct TransactionRowView: View {
 
             Spacer()
 
-            Text(CurrencyFormatter.format(record.signedImpact, showSign: true))
+            Text(displayedAmountText)
                 .font(.subheadline.weight(.bold).monospacedDigit())
                 .foregroundStyle(amountColor)
         }

@@ -86,6 +86,13 @@ struct BankAccountManagerView: View {
                     }
                 }
             }
+            Section("捷徑自動收錄（郵局／中信／永豐）") {
+                NavigationLink {
+                    ShortcutGuideAndTesterView()
+                } label: {
+                    Label("銀行通知捷徑設定與測試", systemImage: "bolt.badge.checkmark.fill")
+                }
+            }
         }
         .navigationTitle("銀行帳戶管理")
         .toolbar {
@@ -156,7 +163,7 @@ private struct BankEditorSheet: View {
     @State private var initialBalanceText: String
     @State private var isShortcutTarget: Bool
 
-    private let suggestions = ["中華郵政", "中國信託", "國泰世華", "台新銀行", "玉山銀行", "台灣銀行"]
+    private let suggestions = ["中華郵政", "中國信託", "永豐銀行", "國泰世華", "台新銀行", "玉山銀行", "台灣銀行"]
 
     init(existingBank: WalletAccount?, otherBanks: [WalletAccount]) {
         self.existingBank = existingBank
@@ -194,7 +201,7 @@ private struct BankEditorSheet: View {
                             .multilineTextAlignment(.trailing)
                     }
 
-                    Toggle("設為「行動郵局」捷徑自動匯入帳戶", isOn: $isShortcutTarget)
+                    Toggle("設為捷徑預設匯入帳戶（未辨識銀行時使用）", isOn: $isShortcutTarget)
                         .tint(themeManager.buttonColor)
                 }
             }

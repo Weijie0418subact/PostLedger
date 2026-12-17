@@ -112,11 +112,11 @@ enum WalletBalanceService {
         }
 
         let monthlyIncome = monthlyRecords
-            .filter { $0.kind == .income }
+            .filter(\.countsAsLedgerIncome)
             .reduce(0.0) { $0 + abs($1.amount) }
 
         let monthlyExpense = monthlyRecords
-            .filter { $0.kind == .expense }
+            .filter(\.countsAsLedgerExpense)
             .reduce(0.0) { $0 + abs($1.amount) }
 
         let totalReconciliation = matching
@@ -259,7 +259,7 @@ enum WalletBalanceService {
         calendar: Calendar = .current
     ) -> [CategoryStat] {
         let filtered = transactions.filter { record in
-            guard record.kind == .expense else { return false }
+            guard record.countsAsLedgerExpense else { return false }
             if let walletAccountIDFilter {
                 if let wallet = allWallets.first(where: { $0.id == walletAccountIDFilter }) {
                     guard matches(transaction: record, wallet: wallet, allWallets: allWallets) else { return false }
@@ -315,15 +315,184 @@ enum WalletBalanceService {
             guard record.kind == .expense else { return false }
             guard record.isTransport || isTransportCategoryName(record.categoryName) else { return false }
             if let walletAccountIDFilter {
+                // Non-ledger tickets (e.g. paid by parents) belong to overall transport stats only, not a personal wallet.
+                if record.isExcludedFromIncomeExpense { return false }
                 if let wallet = allWallets.first(where: { $0.id == walletAccountIDFilter }) {
                     guard matches(transaction: record, wallet: wallet, allWallets: allWallets) else { return false }
                 } else if record.walletAccountID != walletAccountIDFilter {
                     return false
                 }
-            } else if let walletFilter, record.walletType != walletFilter {
-                return false
+            } else if let walletFilter {
+                if record.isExcludedFromIncomeExpense { return false }
+                if record.walletType != walletFilter { return false }
             }
             return calendar.component(.year, from: record.date) == year
         }
+    }
+
+    // MARK: - Retroactive Transfer Migration (v1.3.0a)
+
+    /// Retroactively converts historical wallet-to-wallet transfer principal records
+    /// (which previously inflated income/expense ledgers as `.expense` / `.income`)
+    /// into `.transfer` records with signed amounts so wallet balances stay 100% intact
+    /// while ONLY interbank fee records remain in income/expense statements.
+    @discardableResult
+    static func migrateLegacyTransfersIfNeeded(_ transactions: [TransactionRecord]) -> Int {
+        var candidatesToConvert: [TransactionRecord] = []
+        var candidateIDs = Set<UUID>()
+
+        func isFeeRecord(_ record: TransactionRecord) -> Bool {
+            record.categoryName == "手續費／稅金" || record.note.contains("手續費")
+        }
+
+        // Pass 1: Direct signature match from WalletTransferSheet in v1.0.0–v2.0.0-beta.
+        for record in transactions {
+            guard record.kind == .expense || record.kind == .income else { continue }
+            guard !isFeeRecord(record) else { continue }
+
+            let isDirectTransferMerchant = (record.merchant == "錢包互轉")
+            let isTransferOutIcon = (record.kind == .expense && record.categoryIcon == "arrow.up.right.circle.fill" && record.note.hasPrefix("轉至"))
+            let isTransferInIcon = (record.kind == .income && record.categoryIcon == "arrow.down.left.circle.fill" && record.note.hasPrefix("來自"))
+
+            if isDirectTransferMerchant || isTransferOutIcon || isTransferInIcon {
+                candidatesToConvert.append(record)
+                candidateIDs.insert(record.id)
+            }
+        }
+
+        // Pass 2: Pair fallback for any edited legacy transfer where merchant was changed
+        // (same abs amount within 5 seconds, one expense "轉至..." and one income "來自..." across different wallets).
+        let remainingExpenses = transactions.filter {
+            $0.kind == .expense && !candidateIDs.contains($0.id) && !isFeeRecord($0) && $0.note.hasPrefix("轉至")
+        }
+        let remainingIncomes = transactions.filter {
+            $0.kind == .income && !candidateIDs.contains($0.id) && !isFeeRecord($0) && $0.note.hasPrefix("來自")
+        }
+        var pairedIncomeIDs = Set<UUID>()
+        for exp in remainingExpenses {
+            if let match = remainingIncomes.first(where: { inc in
+                guard !pairedIncomeIDs.contains(inc.id) else { return false }
+                let sameAmount = abs(abs(exp.amount) - abs(inc.amount)) < 0.001
+                let closeInTime = abs(exp.date.timeIntervalSince(inc.date)) <= 5.0
+                let diffWallet: Bool
+                if let eID = exp.walletAccountID, let iID = inc.walletAccountID {
+                    diffWallet = eID != iID
+                } else {
+                    diffWallet = exp.walletType != inc.walletType
+                }
+                return sameAmount && closeInTime && diffWallet
+            }) {
+                candidatesToConvert.append(exp)
+                candidatesToConvert.append(match)
+                candidateIDs.insert(exp.id)
+                candidateIDs.insert(match.id)
+                pairedIncomeIDs.insert(match.id)
+            }
+        }
+
+        guard !candidatesToConvert.isEmpty else { return 0 }
+
+        // Convert each matched legacy record to `.transfer` preserving exact signed wallet impact.
+        for record in candidatesToConvert {
+            let wasExpense = (record.kind == .expense)
+            let absAmount = abs(record.amount)
+            record.kind = .transfer
+            record.amount = wasExpense ? -absAmount : absAmount
+            record.categoryName = "錢包互轉"
+        }
+
+        // Pair outgoing & incoming legs with a shared transferGroupID when not yet grouped.
+        let ungroupedOut = candidatesToConvert.filter { $0.amount < 0 && $0.transferGroupID == nil }
+        var ungroupedIn = candidatesToConvert.filter { $0.amount > 0 && $0.transferGroupID == nil }
+        for outRec in ungroupedOut {
+            if let idx = ungroupedIn.firstIndex(where: { inRec in
+                abs(abs(outRec.amount) - abs(inRec.amount)) < 0.001 &&
+                abs(outRec.date.timeIntervalSince(inRec.date)) <= 5.0
+            }) {
+                let groupID = UUID()
+                outRec.transferGroupID = groupID
+                ungroupedIn[idx].transferGroupID = groupID
+                ungroupedIn.remove(at: idx)
+            }
+        }
+
+        return candidatesToConvert.count
+    }
+
+    // MARK: - Weekly Ledger Helpers (v1.3.0a)
+
+    static func mondayStartCalendar(from base: Calendar = .current) -> Calendar {
+        var cal = base
+        cal.firstWeekday = 2 // Monday
+        return cal
+    }
+
+    static func weekBounds(
+        containing date: Date,
+        calendar: Calendar = .current
+    ) -> (start: Date, endExclusive: Date, sunday: Date, weekOfYear: Int, yearForWeekOfYear: Int) {
+        let cal = mondayStartCalendar(from: calendar)
+        let startOfDay = cal.startOfDay(for: date)
+        let weekday = cal.component(.weekday, from: startOfDay) // 1=Sun, 2=Mon, ..., 7=Sat
+        let daysFromMonday = (weekday + 5) % 7
+        let start = cal.date(byAdding: .day, value: -daysFromMonday, to: startOfDay) ?? startOfDay
+        let sunday = cal.date(byAdding: .day, value: 6, to: start) ?? start
+        let endExclusive = cal.date(byAdding: .day, value: 7, to: start) ?? start
+        let weekOfYear = cal.component(.weekOfYear, from: start)
+        let yearForWeekOfYear = cal.component(.yearForWeekOfYear, from: start)
+        return (start, endExclusive, sunday, weekOfYear, yearForWeekOfYear)
+    }
+
+    // MARK: - Transport Quick Ticket Helpers (v1.3.0a)
+
+    /// Parses Taiwanese discount input (e.g. "88" -> 0.88, "8.8" -> 0.88, "0.88" -> 0.88, "5" -> 0.50).
+    static func parseTaiwanDiscountMultiplier(_ rawText: String) -> Double? {
+        let cleaned = rawText
+            .replacingOccurrences(of: "折", with: "")
+            .replacingOccurrences(of: "%", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let value = Double(cleaned), value > 0 else { return nil }
+        if value < 1.0 {
+            return value
+        } else if value < 10.0 {
+            return value / 10.0
+        } else if value <= 100.0 {
+            return value / 100.0
+        }
+        return nil
+    }
+
+    /// Calculates final ticket fare after optional THSR non-reserved deduction and optional percentage discount.
+    static func computeTicketPrice(
+        baseAmount: Double,
+        isNonReservedSeat: Bool,
+        nonReservedDeduction: Double,
+        isDiscountEnabled: Bool,
+        discountText: String
+    ) -> Double {
+        let clampedBase = max(0, baseAmount)
+        let afterSeat = isNonReservedSeat ? max(0, clampedBase - max(0, nonReservedDeduction)) : clampedBase
+        guard isDiscountEnabled, let multiplier = parseTaiwanDiscountMultiplier(discountText) else {
+            return afterSeat
+        }
+        return (afterSeat * multiplier).rounded()
+    }
+
+    static func transportTicketRecords(
+        transactions: [TransactionRecord],
+        year: Int,
+        walletAccountIDFilter: UUID? = nil,
+        allWallets: [WalletAccount] = [],
+        calendar: Calendar = .current
+    ) -> [TransactionRecord] {
+        filteredTransportExpenses(
+            transactions: transactions,
+            year: year,
+            walletFilter: nil,
+            walletAccountIDFilter: walletAccountIDFilter,
+            allWallets: allWallets,
+            calendar: calendar
+        )
+        .filter { railAndBusTicketNames.contains($0.categoryName) }
     }
 }

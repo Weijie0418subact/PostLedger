@@ -75,4 +75,137 @@ final class WalletBalanceAndQuarterTests: XCTestCase {
         XCTAssertEqual(byQuarter[.vacation2]?.total ?? -1, 330, accuracy: 0.001)
         XCTAssertEqual(byQuarter[.secondHalf]?.total ?? -1, 920, accuracy: 0.001)
     }
+
+    func testRetroactiveTransferMigrationKeepsBalanceAndOnlyCountsFee() {
+        let bank = WalletAccount(walletType: .bank, name: "中華郵政", initialBalance: 10000, isVisibleOnDashboard: true, isShortcutTarget: true)
+        let cash = WalletAccount(walletType: .cash, name: "現金", initialBalance: 500, isVisibleOnDashboard: true)
+        let wallets = [bank, cash]
+        let txDate = makeDate(year: 2026, month: 12, day: 10)
+
+        let legacyOut = TransactionRecord(
+            walletType: .bank,
+            kind: .expense,
+            amount: 3000,
+            date: txDate,
+            categoryName: "其他支出",
+            categoryIcon: "arrow.up.right.circle.fill",
+            note: "轉至現金：ATM 提款領現",
+            merchant: "錢包互轉",
+            walletAccountID: bank.id,
+            walletNameSnapshot: bank.name
+        )
+        let legacyIn = TransactionRecord(
+            walletType: .cash,
+            kind: .income,
+            amount: 3000,
+            date: txDate,
+            categoryName: "其他收入",
+            categoryIcon: "arrow.down.left.circle.fill",
+            note: "來自中華郵政：ATM 提款領現",
+            merchant: "錢包互轉",
+            walletAccountID: cash.id,
+            walletNameSnapshot: cash.name
+        )
+        let fee = TransactionRecord(
+            walletType: .bank,
+            kind: .expense,
+            amount: 5,
+            date: txDate,
+            categoryName: "手續費／稅金",
+            categoryIcon: "doc.plaintext.fill",
+            note: "跨行提款／轉帳手續費（轉至現金）",
+            merchant: bank.name,
+            walletAccountID: bank.id,
+            walletNameSnapshot: bank.name
+        )
+        let lunch = TransactionRecord(
+            walletType: .cash,
+            kind: .expense,
+            amount: 120,
+            date: txDate,
+            categoryName: "午餐費",
+            walletAccountID: cash.id,
+            walletNameSnapshot: cash.name
+        )
+        let records = [legacyOut, legacyIn, fee, lunch]
+
+        let migratedCount = WalletBalanceService.migrateLegacyTransfersIfNeeded(records)
+        XCTAssertEqual(migratedCount, 2)
+        // Idempotent on second run
+        XCTAssertEqual(WalletBalanceService.migrateLegacyTransfersIfNeeded(records), 0)
+
+        // Exact balances preserved
+        XCTAssertEqual(WalletBalanceService.balance(for: bank, transactions: records, allWallets: wallets), 6995, accuracy: 0.001)
+        XCTAssertEqual(WalletBalanceService.balance(for: cash, transactions: records, allWallets: wallets), 3380, accuracy: 0.001)
+
+        // Monthly income/expense no longer inflated by transfer principal; only fee & lunch count
+        let bankSummary = WalletBalanceService.summary(for: bank, transactions: records, allWallets: wallets, month: txDate)
+        let cashSummary = WalletBalanceService.summary(for: cash, transactions: records, allWallets: wallets, month: txDate)
+        XCTAssertEqual(bankSummary.monthlyExpense, 5, accuracy: 0.001)
+        XCTAssertEqual(bankSummary.monthlyIncome, 0, accuracy: 0.001)
+        XCTAssertEqual(cashSummary.monthlyExpense, 120, accuracy: 0.001)
+        XCTAssertEqual(cashSummary.monthlyIncome, 0, accuracy: 0.001)
+
+        XCTAssertFalse(legacyOut.isVisibleInLedger)
+        XCTAssertFalse(legacyIn.isVisibleInLedger)
+        XCTAssertTrue(fee.isVisibleInLedger)
+    }
+
+    func testWeekBoundsAndTransportTicketPricing() {
+        let mon = makeDate(year: 2026, month: 12, day: 14)
+        let thu = makeDate(year: 2026, month: 12, day: 17)
+        let sun = makeDate(year: 2026, month: 12, day: 20)
+
+        let bMon = WalletBalanceService.weekBounds(containing: mon)
+        let bThu = WalletBalanceService.weekBounds(containing: thu)
+        let bSun = WalletBalanceService.weekBounds(containing: sun)
+
+        XCTAssertTrue(Calendar.current.isDate(bMon.start, inSameDayAs: bThu.start))
+        XCTAssertTrue(Calendar.current.isDate(bMon.start, inSameDayAs: bSun.start))
+        XCTAssertTrue(Calendar.current.isDate(bSun.sunday, inSameDayAs: sun))
+
+        // THSR Banqiao <-> Yunlin presets & discounts
+        XCTAssertEqual(
+            WalletBalanceService.computeTicketPrice(baseAmount: 900, isNonReservedSeat: false, nonReservedDeduction: 30, isDiscountEnabled: false, discountText: "88"),
+            900,
+            accuracy: 0.001
+        )
+        XCTAssertEqual(
+            WalletBalanceService.computeTicketPrice(baseAmount: 900, isNonReservedSeat: true, nonReservedDeduction: 30, isDiscountEnabled: false, discountText: "88"),
+            870,
+            accuracy: 0.001
+        )
+        XCTAssertEqual(
+            WalletBalanceService.computeTicketPrice(baseAmount: 900, isNonReservedSeat: false, nonReservedDeduction: 30, isDiscountEnabled: true, discountText: "88"),
+            792,
+            accuracy: 0.001
+        )
+        XCTAssertEqual(
+            WalletBalanceService.computeTicketPrice(baseAmount: 900, isNonReservedSeat: false, nonReservedDeduction: 30, isDiscountEnabled: true, discountText: "65"),
+            585,
+            accuracy: 0.001
+        )
+
+        // Parents-paid ticket excluded from income/expense still counts in transport stats, not wallet balance
+        let cash = WalletAccount(walletType: .cash, name: "現金", initialBalance: 1000, isVisibleOnDashboard: true)
+        let parentsTicket = TransactionRecord(
+            walletType: .cash,
+            kind: .expense,
+            amount: 870,
+            date: thu,
+            categoryName: "高鐵",
+            isTransport: true,
+            note: "板橋->雲林[thsr][自由座]・未計入收支",
+            walletAccountID: nil,
+            walletNameSnapshot: "僅計交通",
+            excludeFromIncomeExpense: true
+        )
+        XCTAssertEqual(WalletBalanceService.balance(for: cash, transactions: [parentsTicket], allWallets: [cash]), 1000, accuracy: 0.001)
+        XCTAssertFalse(parentsTicket.isVisibleInLedger)
+        let qStats = WalletBalanceService.transportQuarterlyStats(transactions: [parentsTicket], year: 2026)
+        let qSecondHalf = qStats.first(where: { $0.quarter == .secondHalf })
+        XCTAssertEqual(qSecondHalf?.ticketTotal ?? -1, 870, accuracy: 0.001)
+        let catStats = WalletBalanceService.categorySpendingStats(transactions: [parentsTicket], year: 2026)
+        XCTAssertTrue(catStats.isEmpty)
+    }
 }

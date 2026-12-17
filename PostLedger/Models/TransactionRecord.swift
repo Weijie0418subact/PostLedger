@@ -1,9 +1,9 @@
 import Foundation
 import SwiftData
 
-/// A single transaction or reconciliation adjustment belonging strictly to one wallet.
+/// A single transaction, transfer leg, or reconciliation adjustment belonging strictly to one wallet.
 /// For `.income` and `.expense`, `amount` is always non-negative.
-/// For `.reconciliation`, `amount` is a signed delta (`actual - book`).
+/// For `.reconciliation` and `.transfer`, `amount` is a signed delta (`actual - book`, or `-` out / `+` in).
 @Model
 final class TransactionRecord {
     @Attribute(.unique) var id: UUID
@@ -27,6 +27,10 @@ final class TransactionRecord {
     var walletAccountID: UUID?
     var walletNameSnapshot: String?
 
+    // Optional v1.3 fields (kept Optional for lossless SwiftData lightweight migration)
+    var transferGroupID: UUID?
+    var excludeFromIncomeExpense: Bool?
+
     var walletType: WalletType {
         get { WalletType(rawValue: walletTypeRaw) ?? .cash }
         set { walletTypeRaw = newValue.rawValue }
@@ -42,7 +46,32 @@ final class TransactionRecord {
         set { sourceRaw = newValue.rawValue }
     }
 
+    /// True when this record is tracked ONLY for transport ticket totals (e.g. paid by parents)
+    /// and excluded from personal wallet balances, 收支明細, and general income/expense stats.
+    var isExcludedFromIncomeExpense: Bool {
+        get { excludeFromIncomeExpense ?? false }
+        set { excludeFromIncomeExpense = newValue }
+    }
+
+    /// True when this record should appear in 收支明細 and Today's ledger section.
+    var isVisibleInLedger: Bool {
+        kind != .transfer && !isExcludedFromIncomeExpense
+    }
+
+    /// True when this record counts toward monthly/weekly/category expense totals.
+    var countsAsLedgerExpense: Bool {
+        kind == .expense && !isExcludedFromIncomeExpense
+    }
+
+    /// True when this record counts toward monthly/weekly income totals.
+    var countsAsLedgerIncome: Bool {
+        kind == .income && !isExcludedFromIncomeExpense
+    }
+
     var displayWalletBadge: String {
+        if isExcludedFromIncomeExpense {
+            return "僅計交通"
+        }
         if let snap = walletNameSnapshot?.trimmingCharacters(in: .whitespacesAndNewlines), !snap.isEmpty {
             return snap
         }
@@ -51,12 +80,15 @@ final class TransactionRecord {
 
     /// Signed impact on wallet balance.
     var signedImpact: Double {
+        if isExcludedFromIncomeExpense {
+            return 0
+        }
         switch kind {
         case .income:
             return abs(amount)
         case .expense:
             return -abs(amount)
-        case .reconciliation:
+        case .reconciliation, .transfer:
             return amount
         }
     }
@@ -79,12 +111,14 @@ final class TransactionRecord {
         actualBalanceSnapshot: Double? = nil,
         bookBalanceSnapshot: Double? = nil,
         walletAccountID: UUID? = nil,
-        walletNameSnapshot: String? = nil
+        walletNameSnapshot: String? = nil,
+        transferGroupID: UUID? = nil,
+        excludeFromIncomeExpense: Bool? = nil
     ) {
         self.id = id
         self.walletTypeRaw = walletType.rawValue
         self.kindRaw = kind.rawValue
-        self.amount = kind == .reconciliation ? amount : abs(amount)
+        self.amount = (kind == .reconciliation || kind == .transfer) ? amount : abs(amount)
         self.date = date
         self.categoryName = categoryName
         self.categoryIcon = categoryIcon
@@ -99,5 +133,7 @@ final class TransactionRecord {
         self.bookBalanceSnapshot = bookBalanceSnapshot
         self.walletAccountID = walletAccountID
         self.walletNameSnapshot = walletNameSnapshot
+        self.transferGroupID = transferGroupID
+        self.excludeFromIncomeExpense = excludeFromIncomeExpense
     }
 }

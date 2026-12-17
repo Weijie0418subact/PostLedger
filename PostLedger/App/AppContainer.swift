@@ -84,7 +84,7 @@ final class AppContainer {
         // Backfill legacy v1 TransactionRecords that lack walletAccountID so they stay linked to existing wallets.
         let existingTransactions = (try? context.fetch(FetchDescriptor<TransactionRecord>())) ?? []
         let primaryBank = bankWallets.first(where: { $0.isShortcutTarget == true }) ?? bankWallets.first
-        for tx in existingTransactions where tx.walletAccountID == nil {
+        for tx in existingTransactions where tx.walletAccountID == nil && !tx.isExcludedFromIncomeExpense {
             if tx.walletType == .cash, let cashWallet {
                 tx.walletAccountID = cashWallet.id
                 tx.walletNameSnapshot = cashWallet.name
@@ -93,6 +93,10 @@ final class AppContainer {
                 tx.walletNameSnapshot = primaryBank.name
             }
         }
+
+        // Retroactively migrate historical wallet-to-wallet transfers so principal legs don't inflate
+        // income/expense statements while preserving exact wallet balances and keeping fee records intact.
+        WalletBalanceService.migrateLegacyTransfersIfNeeded(existingTransactions)
 
         // 2. Category seeding & v1 "車票" -> 三鐵 + 輕軌 + 公車／客運 upgrade:
         let existingCategories = (try? context.fetch(FetchDescriptor<CategoryItem>())) ?? []
