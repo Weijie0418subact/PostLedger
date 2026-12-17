@@ -293,10 +293,10 @@ struct TransitCardManagerView: View {
                                     .clipShape(RoundedRectangle(cornerRadius: 7))
 
                                 VStack(alignment: .leading, spacing: 3) {
-                                    Text(card.name)
+                                    Text(card.displayTitle)
                                         .font(.subheadline.weight(.semibold))
-                                    if !card.cardNote.isEmpty {
-                                        Text(card.cardNote)
+                                    if !card.secondaryNote.isEmpty {
+                                        Text(card.secondaryNote)
                                             .font(.caption2)
                                             .foregroundStyle(.secondary)
                                     }
@@ -354,6 +354,7 @@ struct TransitCardEditorSheet: View {
     let nextSortOrder: Int
 
     @State private var name: String
+    @State private var cardNickname: String
     @State private var balanceText: String
     @State private var cardNote: String
     @State private var customImageData: Data?
@@ -362,10 +363,24 @@ struct TransitCardEditorSheet: View {
 
     private let suggestions = ["悠遊卡", "一卡通", "愛金卡 icash", "TPASS 通勤月票"]
 
+    private var previewDisplayTitle: String {
+        let base = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let nick = cardNickname.trimmingCharacters(in: .whitespacesAndNewlines)
+        let note = cardNote.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !nick.isEmpty {
+            return base.isEmpty ? nick : "\(base)-\(nick)"
+        }
+        if !note.isEmpty {
+            return base.isEmpty ? note : "\(base)-\(note)"
+        }
+        return base.isEmpty ? "電子票證預覽" : base
+    }
+
     init(existingCard: TransitCard?, nextSortOrder: Int) {
         self.existingCard = existingCard
         self.nextSortOrder = nextSortOrder
         _name = State(initialValue: existingCard?.name ?? "")
+        _cardNickname = State(initialValue: existingCard?.cardNickname ?? "")
         _balanceText = State(initialValue: existingCard.map { String(format: "%.0f", $0.balance) } ?? "0")
         _cardNote = State(initialValue: existingCard?.cardNote ?? "")
         _customImageData = State(initialValue: existingCard?.customCardImageData)
@@ -394,7 +409,7 @@ struct TransitCardEditorSheet: View {
                         )
 
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(name.isEmpty ? "電子票證預覽" : name)
+                            Text(previewDisplayTitle)
                                 .font(.headline)
                                 .foregroundStyle(.white)
                             Text(CurrencyFormatter.format(Double(balanceText) ?? 0))
@@ -447,8 +462,8 @@ struct TransitCardEditorSheet: View {
                     }
                 }
 
-                Section("卡片資訊") {
-                    TextField("票證名稱（例如：日常悠遊卡、聯名一卡通）", text: $name)
+                Section {
+                    TextField("票證類型（例如：悠遊卡、一卡通）", text: $name)
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(suggestions, id: \.self) { item in
@@ -463,6 +478,8 @@ struct TransitCardEditorSheet: View {
                         .padding(.vertical, 2)
                     }
 
+                    TextField("卡片名稱（例如：TPASS、可莉、學生證）", text: $cardNickname)
+
                     HStack {
                         Text("目前餘額 (NT$)")
                         TextField("0", text: $balanceText)
@@ -471,6 +488,10 @@ struct TransitCardEditorSheet: View {
                     }
 
                     TextField("備註／卡號後碼（選填）", text: $cardNote)
+                } header: {
+                    Text("卡片資訊")
+                } footer: {
+                    Text("主頁與總覽將以「票證類型-卡片名稱」格式顯示（例如：悠遊卡-TPASS）。")
                 }
 
                 if let existingCard {
@@ -528,10 +549,12 @@ struct TransitCardEditorSheet: View {
     private func saveCard() {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        let trimmedNick = cardNickname.trimmingCharacters(in: .whitespacesAndNewlines)
         let balance = Double(balanceText.replacingOccurrences(of: ",", with: "")) ?? 0
 
         if let existingCard {
             existingCard.name = trimmed
+            existingCard.cardNickname = trimmedNick.isEmpty ? nil : trimmedNick
             existingCard.balance = balance
             existingCard.cardNote = cardNote.trimmingCharacters(in: .whitespacesAndNewlines)
             existingCard.customCardImageData = customImageData
@@ -542,6 +565,7 @@ struct TransitCardEditorSheet: View {
                 name: trimmed,
                 balance: balance,
                 cardNote: cardNote.trimmingCharacters(in: .whitespacesAndNewlines),
+                cardNickname: trimmedNick.isEmpty ? nil : trimmedNick,
                 customCardImageData: customImageData,
                 presetStyle: selectedPresetStyle,
                 sortOrder: nextSortOrder

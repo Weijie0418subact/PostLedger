@@ -31,6 +31,7 @@ struct DashboardView: View {
     @State private var initialBalanceText: String = ""
     @State private var showTransferSheet = false
     @State private var balanceEditingTransitCard: TransitCard?
+    @State private var editingTransitCardInfo: TransitCard?
 
     private var activeBanks: [WalletAccount] {
         wallets
@@ -161,6 +162,9 @@ struct DashboardView: View {
             }
             .sheet(item: $balanceEditingTransitCard) { card in
                 TransitCardBalanceSheet(card: card)
+            }
+            .sheet(item: $editingTransitCardInfo) { card in
+                TransitCardEditorSheet(existingCard: card, nextSortOrder: card.sortOrder)
             }
             .alert("設定初始餘額", isPresented: Binding(
                 get: { initialBalanceWallet != nil },
@@ -484,6 +488,9 @@ struct DashboardView: View {
                 cards: transitCards,
                 onTapBalanceEdit: { card in
                     balanceEditingTransitCard = card
+                },
+                onTapEditInfo: { card in
+                    editingTransitCardInfo = card
                 }
             )
         }
@@ -594,6 +601,7 @@ struct TransitCardArtworkView: View {
 private struct DashboardTransitCarouselView: View {
     let cards: [TransitCard]
     let onTapBalanceEdit: (TransitCard) -> Void
+    let onTapEditInfo: (TransitCard) -> Void
 
     @State private var selectedCardID: UUID?
     @State private var containerWidth: CGFloat = 0
@@ -619,20 +627,31 @@ private struct DashboardTransitCarouselView: View {
         let cardSpacing: CGFloat = 12
 
         VStack(spacing: 12) {
-            // Top centered title + real-time balance (Apple Pay iOS 27 style)
+            // Top centered "票證類型-卡片名稱" + real-time balance (Apple Pay iOS 27 style)
             if let activeCard {
-                VStack(spacing: 3) {
-                    HStack(spacing: 5) {
-                        Text(activeCard.name)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.white.opacity(0.82))
-                        if !activeCard.cardNote.isEmpty {
-                            Text("・\(activeCard.cardNote)")
-                                .font(.caption)
-                                .foregroundStyle(.white.opacity(0.60))
+                VStack(spacing: 4) {
+                    Button {
+                        onTapEditInfo(activeCard)
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text(activeCard.displayTitle)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.white.opacity(0.90))
+                            Image(systemName: "pencil")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.white.opacity(0.55))
                         }
+                        .lineLimit(1)
                     }
-                    .lineLimit(1)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("編輯卡片名稱：\(activeCard.displayTitle)")
+
+                    if !activeCard.secondaryNote.isEmpty {
+                        Text(activeCard.secondaryNote)
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.white.opacity(0.60))
+                            .lineLimit(1)
+                    }
 
                     Text(CurrencyFormatter.format(activeCard.balance))
                         .font(.system(size: 32, weight: .bold, design: .rounded))
@@ -739,7 +758,7 @@ private struct DashboardTransitCarouselView: View {
                                     .frame(width: isCurrent ? 16 : 6, height: 6)
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel("切換至 \(card.name)")
+                            .accessibilityLabel("切換至 \(card.displayTitle)")
                         }
                     }
                     .animation(.snappy(duration: 0.22), value: activeCard?.id)
@@ -838,31 +857,44 @@ private struct TransitCarouselCardFace: View {
                 HStack {
                     Image(systemName: "wave.3.right")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.75))
+                        .foregroundStyle(.white.opacity(0.82))
+                        .shadow(color: .black.opacity(0.45), radius: 2, y: 1)
                     Spacer()
-                    if !card.cardNote.isEmpty {
-                        Text(card.cardNote)
+                    if !card.secondaryNote.isEmpty {
+                        Text(card.secondaryNote)
                             .font(.caption2.monospaced())
-                            .foregroundStyle(.white.opacity(0.85))
+                            .foregroundStyle(.white.opacity(0.90))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(.black.opacity(0.36))
+                            .clipShape(Capsule())
                             .lineLimit(1)
                     }
                 }
 
                 Spacer()
 
-                HStack(alignment: .lastTextBaseline) {
-                    Text(card.name)
-                        .font(.subheadline.weight(.bold))
+                HStack(alignment: .center, spacing: 6) {
+                    Text(card.displayTitle)
+                        .font(.caption.weight(.bold))
                         .foregroundStyle(.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(.black.opacity(0.44))
+                        .clipShape(Capsule())
                         .lineLimit(1)
-                    Spacer()
+                    Spacer(minLength: 4)
                     Text(CurrencyFormatter.format(card.balance))
-                        .font(.subheadline.weight(.bold).monospacedDigit())
-                        .foregroundStyle(.white.opacity(0.95))
+                        .font(.caption.weight(.bold).monospacedDigit())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(.black.opacity(0.44))
+                        .clipShape(Capsule())
                         .lineLimit(1)
                 }
             }
-            .padding(12)
+            .padding(10)
         }
         .frame(width: width, height: height)
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -995,11 +1027,11 @@ private struct TransitCardOverviewRow: View {
 
             HStack(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(card.name)
+                    Text(card.displayTitle)
                         .font(.headline)
                         .foregroundStyle(.white)
-                    if !card.cardNote.isEmpty {
-                        Text(card.cardNote)
+                    if !card.secondaryNote.isEmpty {
+                        Text(card.secondaryNote)
                             .font(.caption2)
                             .foregroundStyle(.white.opacity(0.85))
                     }
@@ -1062,9 +1094,9 @@ private struct TransitCardBalanceSheet: View {
         NavigationStack {
             Form {
                 Section("卡片資訊") {
-                    LabeledContent("票證名稱", value: card.name)
-                    if !card.cardNote.isEmpty {
-                        LabeledContent("卡號／備註", value: card.cardNote)
+                    LabeledContent("卡片名稱", value: card.displayTitle)
+                    if !card.secondaryNote.isEmpty {
+                        LabeledContent("卡號／備註", value: card.secondaryNote)
                     }
                     LabeledContent("目前餘額", value: CurrencyFormatter.format(card.balance))
                 }

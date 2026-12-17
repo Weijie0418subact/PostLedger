@@ -208,4 +208,21 @@ final class WalletBalanceAndQuarterTests: XCTestCase {
         let catStats = WalletBalanceService.categorySpendingStats(transactions: [parentsTicket], year: 2026)
         XCTAssertTrue(catStats.isEmpty)
     }
+
+    func testTransitCardDisplayTitleFormat() {
+        let withNickname = TransitCard(name: "悠遊卡", balance: 127, cardNickname: "TPASS")
+        XCTAssertEqual(withNickname.displayTitle, "悠遊卡-TPASS")
+        XCTAssertEqual(withNickname.secondaryNote, "")
+
+        let withLegacyNote = TransitCard(name: "悠遊卡", balance: 69, cardNote: "可莉")
+        XCTAssertEqual(withLegacyNote.displayTitle, "悠遊卡-可莉")
+        XCTAssertEqual(withLegacyNote.secondaryNote, "")
+
+        let withBoth = TransitCard(name: "悠遊卡", balance: 300, cardNote: "0768", cardNickname: "通勤卡")
+        XCTAssertEqual(withBoth.displayTitle, "悠遊卡-通勤卡")
+        XCTAssertEqual(withBoth.secondaryNote, "0768")
+
+        let plainOnly = TransitCard(name: "悠遊卡", balance: 50)
+        XCTAssertEqual(plainOnly.displayTitle, "悠遊卡")
+    }
 }
