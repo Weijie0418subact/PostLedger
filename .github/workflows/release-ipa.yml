@@ -129,8 +129,10 @@ jobs:
       - name: Publish to GitHub Releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           ls -lh dist/
+          REPO="${{ github.repository }}"
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             TAG="${{ inputs.tag_name }}"
           else
@@ -172,21 +174,23 @@ jobs:
           > **iOS 無損升級提醒**：若手機／平板上已有舊版郵袋記帳（`ver1.0.x` / `v1.3.0a` / `v1.3.0B` / `v2.0.0-beta`），**請勿刪除舊 App**，維持相同 Bundle ID（`com.postledger.app`）直接覆蓋安裝即可無損保留並自動遷移既有資料。
           NOTES
 
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/PostLedger.ipa dist/PostLedger-AOS-1.0.0.apk --clobber
+          if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/PostLedger.ipa dist/PostLedger-AOS-1.0.0.apk --clobber -R "$REPO"
             if [ "$IS_UNSTABLE" = "true" ]; then
-              gh release edit "$TAG" --title "$RELEASE_TITLE" --notes-file release_notes.md --prerelease
+              gh release edit "$TAG" -R "$REPO" --title "$RELEASE_TITLE" --notes-file release_notes.md --prerelease
             else
-              gh release edit "$TAG" --title "$RELEASE_TITLE" --notes-file release_notes.md --prerelease=false --latest
+              gh release edit "$TAG" -R "$REPO" --title "$RELEASE_TITLE" --notes-file release_notes.md --prerelease=false --latest
             fi
           else
             if [ "$IS_UNSTABLE" = "true" ]; then
               gh release create "$TAG" dist/PostLedger.ipa dist/PostLedger-AOS-1.0.0.apk \
+                -R "$REPO" \
                 --title "$RELEASE_TITLE" \
                 --notes-file release_notes.md \
                 --prerelease
             else
               gh release create "$TAG" dist/PostLedger.ipa dist/PostLedger-AOS-1.0.0.apk \
+                -R "$REPO" \
                 --title "$RELEASE_TITLE" \
                 --notes-file release_notes.md \
                 --latest
