@@ -27,7 +27,7 @@
 
 | 平台 | 正式版號 | 安裝檔 | 系統需求 | 安裝說明 |
 | :--- | :--- | :--- | :--- | :--- |
-| **iOS** | **`v2.0.0`** (Build 5) | [`PostLedger.ipa`](https://github.com/Weijie0418subact/PostLedger/releases/download/v2.0.0/PostLedger.ipa) | iOS 27.0+ | 使用 SideStore / AltStore / LiveContainer 側載安裝 |
+| **iOS** | **`v2.0.0`** (Build 7) | [`PostLedger.ipa`](https://github.com/Weijie0418subact/PostLedger/releases/download/v2.0.0/PostLedger.ipa) | iOS 27.0+ | 使用 SideStore / AltStore / LiveContainer 側載安裝 |
 | **Android (AOS)** | **`v1.0.0`** (Build 1) | [`PostLedger-AOS-1.0.0.apk`](https://github.com/Weijie0418subact/PostLedger/releases/download/v2.0.0/PostLedger-AOS-1.0.0.apk) | Android 8.0+ (API 26+) | 直接下載安裝（開啟允許安裝未知來源應用程式） |
 
 > **iOS 無損升級提醒**：若手機／平板上已安裝舊版郵袋記帳（`ver1.0.x`、`v1.3.0a`、`v1.3.0B` 或 `v2.0.0-beta`），**請勿刪除舊 App**，維持相同 Bundle ID（`com.postledger.app`）直接覆蓋安裝即可保留所有歷史帳目與票證資料，並自動完成互轉紀錄溯及既往修正。
