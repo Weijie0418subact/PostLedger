@@ -1,5 +1,6 @@
 import SwiftData
 import SwiftUI
+import UIKit
 
 struct SettingsView: View {
     @Environment(ReminderManager.self) private var reminderManager
@@ -14,6 +15,10 @@ struct SettingsView: View {
 
     @AppStorage("postledger.developerModeEnabled")
     private var developerModeEnabled: Bool = false
+
+    @State private var currentAppIcon: AlternateAppIconOption = .from(
+        alternateIconName: UIApplication.shared.alternateIconName
+    )
 
     private var activeBankCount: Int {
         wallets.filter { $0.walletType == .bank && $0.showsOnDashboard }.count
@@ -49,6 +54,23 @@ struct SettingsView: View {
                 }
 
                 Section("外觀與分類") {
+                    NavigationLink {
+                        AppIconPickerView()
+                    } label: {
+                        HStack(spacing: 10) {
+                            Label("App 圖示（替代圖標）", systemImage: "app.badge.fill")
+                            Spacer()
+                            Text(currentAppIcon.title)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Image(currentAppIcon.previewAssetName)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: 24, height: 24)
+                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        }
+                    }
+
                     NavigationLink {
                         ThemeSettingsView()
                     } label: {
@@ -132,12 +154,16 @@ struct SettingsView: View {
 
                 Section("關於郵袋記帳") {
                     LabeledContent("App 版本", value: AppVersionInfo.versionString)
-                    LabeledContent("適用系統", value: "iOS 27+")
+                    LabeledContent("版本定位", value: AppVersionInfo.editionTitle)
+                    LabeledContent("適用系統", value: "iOS 27+ / Android 8.0+")
                     LabeledContent("錢包架構", value: "多銀行帳戶 ＋ 現金 ＋ 電子票證")
                     LabeledContent("交通季度", value: "假1(1-2) / 上(3-6) / 假2(7-8) / 下(9-12)")
                 }
             }
             .navigationTitle("設定")
+            .onAppear {
+                currentAppIcon = .from(alternateIconName: UIApplication.shared.alternateIconName)
+            }
         }
     }
 }
@@ -147,6 +173,10 @@ struct DeveloperModeSettingsView: View {
 
     @AppStorage("postledger.developerModeEnabled")
     private var developerModeEnabled: Bool = false
+
+    @State private var currentAppIcon: AlternateAppIconOption = .from(
+        alternateIconName: UIApplication.shared.alternateIconName
+    )
 
     @AppStorage("postledger.einvoice.apiSyncEnabled")
     private var apiSyncEnabled: Bool = false

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">郵袋記帳</string>
+    <string name="notification_listener_label">郵袋記帳銀行通知自動收錄</string>
+</resources>

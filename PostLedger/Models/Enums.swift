@@ -294,3 +294,65 @@ enum TransitCardPresetStyle: String, CaseIterable, Codable, Sendable, Identifiab
         allCases.randomElement() ?? .oceanMetro
     }
 }
+
+/// Built-in primary + alternate iOS/Android app icons selectable in Settings.
+enum AlternateAppIconOption: String, CaseIterable, Identifiable, Sendable {
+    case classicGreen
+    case midnight
+    case sunset
+    case ocean
+    case violet
+    case sakura
+
+    var id: String { rawValue }
+
+    /// Asset catalog `.appiconset` name passed to `UIApplication.shared.setAlternateIconName(_:)`.
+    /// `nil` selects the primary default `AppIcon`.
+    var alternateIconName: String? {
+        switch self {
+        case .classicGreen: nil
+        case .midnight: "AppIconMidnight"
+        case .sunset: "AppIconSunset"
+        case .ocean: "AppIconOcean"
+        case .violet: "AppIconViolet"
+        case .sakura: "AppIconSakura"
+        }
+    }
+
+    var previewAssetName: String {
+        switch self {
+        case .classicGreen: "AppIconPreviewDefault"
+        case .midnight: "AppIconPreviewMidnight"
+        case .sunset: "AppIconPreviewSunset"
+        case .ocean: "AppIconPreviewOcean"
+        case .violet: "AppIconPreviewViolet"
+        case .sakura: "AppIconPreviewSakura"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .classicGreen: "郵政經典綠"
+        case .midnight: "午夜曜黑"
+        case .sunset: "落日暖橘"
+        case .ocean: "海鹽晴空藍"
+        case .violet: "電光紫羅蘭"
+        case .sakura: "櫻花蜜桃粉"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .classicGreen: "預設翡翠質感"
+        case .midnight: "深色霧面金屬"
+        case .sunset: "暖橘晚霞活力"
+        case .ocean: "透亮寶石海藍"
+        case .violet: "現代潮流霓虹"
+        case .sakura: "柔和甜美粉彩"
+        }
+    }
+
+    static func from(alternateIconName: String?) -> AlternateAppIconOption {
+        allCases.first(where: { $0.alternateIconName == alternateIconName }) ?? .classicGreen
+    }
+}

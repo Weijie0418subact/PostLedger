@@ -17,3 +17,13 @@ xcuserdata/
 .swiftpm/
 .build/
 .DS_Store
+
+# Android / Gradle build artifacts
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.apk
+*.aab
+*.keystore
+*.jks

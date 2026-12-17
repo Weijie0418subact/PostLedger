@@ -1,4 +1,4 @@
-name: Build & Release iOS IPA
+name: Build & Release Dual-Platform (iOS IPA + Android APK)
 
 on:
   push:
@@ -7,15 +7,16 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release Tag 名稱（例如 v1.3.0B-beta）'
+        description: 'Release Tag 名稱（例如 v2.0.0）'
         required: true
-        default: 'v1.3.0B-beta'
+        default: 'v2.0.0'
 
 permissions:
   contents: write
 
 jobs:
-  build-and-release:
+  build-ios:
+    name: Build iOS IPA (Xcode 27)
     runs-on: xcode-27
     steps:
       - name: Checkout repository
@@ -46,16 +47,90 @@ jobs:
           rm -rf Payload
           ls -lh PostLedger.ipa
 
-      - name: Upload workflow artifact
+      - name: Upload iOS IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: PostLedger-IPA
+          name: PostLedger-iOS-IPA
           path: PostLedger.ipa
+
+  build-android:
+    name: Build Android APK (AOS 1.0.0)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Run Android JVM unit tests
+        run: gradle -p android testDebugUnitTest --stacktrace
+
+      - name: Prepare Android release signing keystore
+        run: |
+          KEYSTORE_FILE="$RUNNER_TEMP/postledger-release.jks"
+          if [ -n "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" ]; then
+            echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > "$KEYSTORE_FILE"
+            echo "POSTLEDGER_KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
+            echo "POSTLEDGER_KEYSTORE_PASSWORD=${{ secrets.ANDROID_KEYSTORE_PASSWORD }}" >> "$GITHUB_ENV"
+            echo "POSTLEDGER_KEY_ALIAS=${{ secrets.ANDROID_KEY_ALIAS }}" >> "$GITHUB_ENV"
+            echo "POSTLEDGER_KEY_PASSWORD=${{ secrets.ANDROID_KEY_PASSWORD }}" >> "$GITHUB_ENV"
+          else
+            keytool -genkeypair -v \
+              -keystore "$KEYSTORE_FILE" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -alias postledger \
+              -storepass postledger2026 \
+              -keypass postledger2026 \
+              -dname "CN=PostLedger, OU=Mobile, O=PostLedger, L=Taipei, ST=Taiwan, C=TW"
+            echo "POSTLEDGER_KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
+            echo "POSTLEDGER_KEYSTORE_PASSWORD=postledger2026" >> "$GITHUB_ENV"
+            echo "POSTLEDGER_KEY_ALIAS=postledger" >> "$GITHUB_ENV"
+            echo "POSTLEDGER_KEY_PASSWORD=postledger2026" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build signed Android Release APK
+        run: |
+          gradle -p android assembleRelease --stacktrace
+          cp android/app/build/outputs/apk/release/app-release.apk PostLedger-AOS-1.0.0.apk
+          ls -lh PostLedger-AOS-1.0.0.apk
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PostLedger-Android-APK
+          path: PostLedger-AOS-1.0.0.apk
+
+  publish-release:
+    name: Publish Dual-Platform Release
+    runs-on: ubuntu-latest
+    needs: [build-ios, build-android]
+    steps:
+      - name: Download iOS IPA artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: PostLedger-iOS-IPA
+          path: dist
+
+      - name: Download Android APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: PostLedger-Android-APK
+          path: dist
 
       - name: Publish to GitHub Releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          ls -lh dist/
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             TAG="${{ inputs.tag_name }}"
           else
@@ -67,8 +142,8 @@ jobs:
             IS_UNSTABLE=true
           fi
 
-          if [ "$TAG" = "v1.3.0B-beta" ]; then
-            RELEASE_TITLE="郵袋記帳 1.3.0B-beta"
+          if [ "$TAG" = "v2.0.0" ]; then
+            RELEASE_TITLE="郵袋記帳 v2.0.0（iOS 2.0.0 / AOS 1.0.0 雙平台正式版）"
           elif [ "$IS_UNSTABLE" = "true" ]; then
             RELEASE_TITLE="郵袋記帳 $TAG [不穩定測試版]"
           else
@@ -76,26 +151,29 @@ jobs:
           fi
 
           cat > release_notes.md <<'NOTES'
-          ## 郵袋記帳 PostLedger `1.3.0B-beta`（免簽章 IPA・正式發布）
+          ## 郵袋記帳 PostLedger `v2.0.0`（雙平台正式版：iOS 2.0.0 ＋ Android 1.0.0）
 
-          適用於 SideStore / AltStore / LiveContainer 等側載工具。
+          本版本正式邁入 **iOS ＋ Android 雙平台同步時代**，提供免簽章 iOS `.ipa`（適用 SideStore / AltStore / LiveContainer）與已簽章 Android `.apk`（Android 8.0+ 直接安裝）。
 
-          ### 本版更新內容
-          - **電子票證卡片名稱顯示修正（`票證類型-卡片名稱`）**：
-            - 電子票證主頁輪播、卡面、總覽與管理頁面統一以 **`悠遊卡-[卡片名稱]`**（例如 `悠遊卡-TPASS`、`悠遊卡-可莉`）格式呈現，舊版已填寫備註的卡片會自動套用顯示。
-            - 新增獨立的「卡片名稱」輸入欄位，並可於主頁輪播上方直接點擊卡片標題旁的鉛筆圖示快速命名，同時強化淺色卡面上的文字與餘額膠囊對比度。
-          - **包含 `1.3.0` 完整功能**：
-            1. 提款／錢包互轉僅手續費計入收支明細（含歷史資料溯及既往無損修正）。
-            2. 收支明細「月明細／週明細」切換與七日每日消費迷你長條總覽。
-            3. 捷徑自動收錄支援 **中華郵政、中國信託（中信銀）、永豐銀行（含 DAWHO）**。
-            4. 主頁 iOS 27 風格滑動切換電子票證輪播。
-            5. 交通統計頁「快速新增車票」（4 組板橋⇄雲林高鐵快選、自由座可調差額、學生／早鳥折扣預填 88 折、是否加入統計支出收入開關與車票總花費統計）。
+          ### 📦 下載檔案
+          | 平台 | 版本號 | 檔案名稱 | 安裝方式 |
+          | :--- | :--- | :--- | :--- |
+          | **iOS (iOS 27+)** | `v2.0.0` (Build 5) | `PostLedger.ipa` | 透過 SideStore / AltStore / LiveContainer 側載安裝 |
+          | **Android (AOS 8.0+)** | `v1.0.0` (Build 1) | `PostLedger-AOS-1.0.0.apk` | 下載後直接安裝 APK（允許安裝未知來源應用程式） |
 
-          > **無損升級提醒**：若手機／平板上已有舊版郵袋記帳，**請勿刪除舊 App**，維持相同 Bundle ID（`com.postledger.app`）直接覆蓋安裝即可無損保留既有帳目與電子票證資料。
+          ### ✨ 本版重點更新
+          1. **6 款精選 App 圖示（預設 ＋ 5 款替代圖標）**：於「設定 → App 圖示（替代圖標）」自由切換 **郵政經典綠、午夜曜黑、落日暖橘、海鹽晴空藍、電光紫羅蘭、櫻花蜜桃粉**，iOS 與 Android 雙平台同步支援。
+          2. **全新原生 Android（AOS 1.0.0）正式推出**：以 Kotlin ＋ Jetpack Compose ＋ Material 3 ＋ Room 打造，完整移植總資產看板、多銀行隱私開關、電子票證 3D 滑動輪播、月／週明細、交通季度報表與快速車票、Code 39 載具與 QR 掃描、每日 21:00 提醒，並內建 **`NotificationListenerService`** 直接背景監聽 **行動郵局、中國信託（Home Bank）、永豐銀行（含 DAWHO）** 推播自動入帳。
+          3. **提款／錢包互轉不虛增收支（含歷史資料溯及既往修正）**：互轉本金僅同步調整雙方錢包餘額，僅跨行手續費計入收支明細與月／週統計。
+          4. **收支明細「月明細／週明細」**：支援週一至週日切換、七日消費長條總覽與即時篩選。
+          5. **iOS 27 風格主頁電子票證 3D 滑動輪播**：統一 `票證類型-卡片名稱`（如 `悠遊卡-TPASS`、`悠遊卡-可莉`）顯示格式、即時餘額預覽與一鍵命名／改餘額。
+          6. **交通統計「快速新增車票」**：內建 4 組高鐵板橋⇄雲林快選（900／870）、是否「加入統計支出收入」開關（父母代付僅計交通不影響個人餘額）、「自由座(高鐵)」可調差額與「折扣優惠」（學生優惠／早鳥優惠，預填 88 折可更改）。
+
+          > **iOS 無損升級提醒**：若手機／平板上已有舊版郵袋記帳（`ver1.0.x` / `v1.3.0a` / `v1.3.0B` / `v2.0.0-beta`），**請勿刪除舊 App**，維持相同 Bundle ID（`com.postledger.app`）直接覆蓋安裝即可無損保留並自動遷移既有資料。
           NOTES
 
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" PostLedger.ipa --clobber
+            gh release upload "$TAG" dist/PostLedger.ipa dist/PostLedger-AOS-1.0.0.apk --clobber
             if [ "$IS_UNSTABLE" = "true" ]; then
               gh release edit "$TAG" --title "$RELEASE_TITLE" --notes-file release_notes.md --prerelease
             else
@@ -103,12 +181,12 @@ jobs:
             fi
           else
             if [ "$IS_UNSTABLE" = "true" ]; then
-              gh release create "$TAG" PostLedger.ipa \
+              gh release create "$TAG" dist/PostLedger.ipa dist/PostLedger-AOS-1.0.0.apk \
                 --title "$RELEASE_TITLE" \
                 --notes-file release_notes.md \
                 --prerelease
             else
-              gh release create "$TAG" PostLedger.ipa \
+              gh release create "$TAG" dist/PostLedger.ipa dist/PostLedger-AOS-1.0.0.apk \
                 --title "$RELEASE_TITLE" \
                 --notes-file release_notes.md \
                 --latest

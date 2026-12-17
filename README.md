@@ -4,64 +4,87 @@
 
 # 郵袋記帳 PostLedger
 
-**專為台灣日常收支設計的 iOS 27 SwiftUI 記帳應用程式**
+**專為台灣日常收支設計的 iOS 27 ＋ Android (AOS) 雙平台記帳應用程式**
 
-*多銀行帳戶 · 獨立現金袋 · 行動郵局捷徑自動記帳 · 電子票證卡面 · 載具發票防誤差 · 交通季度統計*
+*多銀行帳戶與隱私遮蔽 · 獨立現金袋 · 郵局／中信／永豐自動收錄 · 電子票證 3D 滑動輪播 · 月／週明細 · 載具發票 · 交通季度報表與高鐵車票快選 · 6 款替代 App 圖示*
 
 <p>
-  <img src="https://img.shields.io/badge/Platform-iOS%2027.0%2B-157F63?style=flat-square&logo=apple&logoColor=white" alt="iOS 27.0+" />
-  <img src="https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift 6.0" />
-  <img src="https://img.shields.io/badge/Framework-SwiftUI%20%2B%20SwiftData-0A84FF?style=flat-square" alt="SwiftUI + SwiftData" />
-  <img src="https://img.shields.io/badge/Version-v2.0.0--beta%20(Build%202026.12)-8B5CF6?style=flat-square" alt="v2.0.0-beta" />
-  <img src="https://img.shields.io/badge/Dependencies-Zero%20Third--Party-10B981?style=flat-square" alt="Zero Dependencies" />
+  <img src="https://img.shields.io/badge/Release-v2.0.0%20(AOS%201.0.0)-157F63?style=flat-square" alt="v2.0.0 (AOS 1.0.0)" />
+  <img src="https://img.shields.io/badge/iOS-27.0%2B%20%7C%20SwiftUI%20%2B%20SwiftData-0A84FF?style=flat-square&logo=apple&logoColor=white" alt="iOS 27.0+" />
+  <img src="https://img.shields.io/badge/Android-8.0%2B%20%7C%20Compose%20%2B%20Room-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 8.0+" />
+  <img src="https://img.shields.io/badge/Banks-郵局%20·%20中信%20·%20永豐-F97316?style=flat-square" alt="Post, CTBC, SinoPac" />
 </p>
 
-[核心亮點](#-核心亮點總覽) · [電子票證卡面](#-電子票證預設卡面畫廊) · [資料流架構](#-系統資料流架構) · [捷徑自動化設定](#-行動郵局-ios-27-捷徑自動記帳設定) · [建置與無損更新](#-mac-建置測試與無損更新)
+[快速下載](#-快速下載與安裝) · [核心功能](#-核心亮點總覽) · [替代 App 圖示](#-替代-app-圖示畫廊6-款即時切換) · [電子票證卡面](#-電子票證預設卡面畫廊) · [系統架構](#-雙平台系統資料流架構) · [銀行自動收錄設定](#-銀行推播自動收錄設定郵局中信永豐) · [建置指引](#-雙平台建置測試與無損更新)
 
 </div>
 
 ---
 
+## 📦 快速下載與安裝
+
+前往 [GitHub Releases (`v2.0.0`)](https://github.com/Weijie0418subact/PostLedger/releases/tag/v2.0.0) 下載對應平台安裝檔：
+
+| 平台 | 正式版號 | 安裝檔 | 系統需求 | 安裝說明 |
+| :--- | :--- | :--- | :--- | :--- |
+| **iOS** | **`v2.0.0`** (Build 5) | [`PostLedger.ipa`](https://github.com/Weijie0418subact/PostLedger/releases/download/v2.0.0/PostLedger.ipa) | iOS 27.0+ | 使用 SideStore / AltStore / LiveContainer 側載安裝 |
+| **Android (AOS)** | **`v1.0.0`** (Build 1) | [`PostLedger-AOS-1.0.0.apk`](https://github.com/Weijie0418subact/PostLedger/releases/download/v2.0.0/PostLedger-AOS-1.0.0.apk) | Android 8.0+ (API 26+) | 直接下載安裝（開啟允許安裝未知來源應用程式） |
+
+> **iOS 無損升級提醒**：若手機／平板上已安裝舊版郵袋記帳（`ver1.0.x`、`v1.3.0a`、`v1.3.0B` 或 `v2.0.0-beta`），**請勿刪除舊 App**，維持相同 Bundle ID（`com.postledger.app`）直接覆蓋安裝即可保留所有歷史帳目與票證資料，並自動完成互轉紀錄溯及既往修正。
+
+---
+
 ## ✨ 核心亮點總覽
 
-| 模組 | 功能說明 |
+| 模組 | 功能說明（iOS ＋ Android 雙平台同步提供） |
 | :--- | :--- |
-| 💼 **總資產與多錢包獨立管理** | 頂部即時彙總 **銀行合計 ＋ 現金餘額 ＋ 電子票證合計**；支援於「設定」自由新增多家銀行帳戶（自訂名稱與初始餘額），並從第一版無損遷移保留既有郵局資料。 |
-| ⚡ **行動郵局 iOS 27 捷徑自動化** | 內建 `ImportPostNotificationIntent`（與 URL Scheme 備援），在背景自動解析行動郵局推播金額、帳號末碼、商家與轉入／轉出類型，120 秒內防重複入帳，並保留通知原文供手動核對修正。 |
-| 🔄 **跨行手續費與錢包互轉** | 支援銀行提款或帳戶互轉同步記帳，內建「跨行提款／轉帳手續費」開關（預設 `NT$ 5`，可自由修改金額或取消勾選免手續費）。 |
-| ⚖️ **獨立「校正回歸」餘額盤點** | 每個銀行帳戶與現金錢包皆可各自輸入實際盤點餘額，自動計算盤盈／盤虧差額寫入校正紀錄，僅調整該錢包帳面且不污染日常消費統計。 |
-| 🚇 **悠遊卡／電子票證專區** | 支援多張電子票證手動更新餘額、相簿自訂卡面及 3 款內建隨機封面；總覽僅顯示「餘額最高」卡片維持簡潔，點擊卡面進入專屬總覽頁管理全部票證。 |
-| 🧾 **載具發票中心（防誤差排除）** | 內建原生 Code 39 手機條碼（`/XXXXXXX`）、紙本電子發票左側 QR Code 相機掃描與 CSV 匯入；遇到家人付款或代刷可一鍵「非本人付款（排除）」或連同關聯記帳同步刪除。 |
-| 📊 **台灣交通費月／季專屬報表** | 車票細分為 **台鐵、高鐵、捷運、輕軌、公車／客運**（相容舊版「車票」與「交通」紀錄）；除 1–12 月明細外，另提供台灣學生／上班族專屬四期季度：**假1（1–2月）、上（3–6月）、假2（7–8月）、下（9–12月）**。 |
-| 📅 **分月明細瀏覽與 21:00 提醒** | 明細頁提供 `<- YYYY 年 M 月 ->` 互動切換列與快選視窗，即時統計當月總消費／總收入；每天晚上 `21:00` 本地推播提醒輸入本日消費。 |
-| 🎨 **主題色調色盤 ＋ 開發者模式** | 內建 8 款年輕活潑主題色、自由調色盤，以及按鈕、箭頭、銀行／現金卡片與圖表獨立配色（所有刪除按鈕強制維持紅色）；開機呈現 Logo 組裝載入動畫，測試工具與 API 同步設定收納於獨立「開發者模式」頁面。 |
+| 💼 **總資產看板與銀行隱私遮蔽** | 頂部即時彙總 **銀行合計 ＋ 現金餘額 ＋ 電子票證合計**；支援多銀行帳戶、主頁擇一顯示與齒輪切換，以及一鍵「眼睛」隱藏銀行餘額（自動切換為「總資產 (不含銀行資產)」）。 |
+| ⚡ **三家銀行推播自動收錄** | 全面支援 **中華郵政（行動郵局）**、**中國信託（Home Bank / 中信卡）**、**永豐銀行（行動銀行 / DAWHO 大戶）**；智慧過濾帳戶餘額與 `手續費0元`、擷取帳號／卡號末碼並自動分流入帳至對應銀行錢包，120 秒內防重複入帳。<br>・**iOS**：透過原生 App Intents 捷徑自動化背景匯入。<br>・**Android**：內建 `NotificationListenerService` 直接背景監聽通知自動入帳。 |
+| 🔄 **提款／錢包互轉（僅手續費入明細）** | 提款或兩錢包互轉時，**互轉本金僅同步調整雙方餘額，不會虛增月／週消費與收入**；僅跨行手續費（預設 `NT$ 5`，可修改或關閉）計入收支明細，並於升級時自動溯及既往更正舊版互轉紀錄。 |
+| 📅 **收支明細「月明細／週明細」** | 支援一鍵切換 **月明細** 與 **週明細（週一至週日）**，提供七日每日消費迷你長條總覽、日期／年月快選、錢包與類型篩選及即時關鍵字搜尋。 |
+| 🚇 **電子票證 3D 滑動輪播** | 主頁採用 iOS 27 Apple Pay 風格層疊滑動卡片，即時查看每張卡片的 **`票證類型-卡片名稱`**（如 `悠遊卡-TPASS`、`悠遊卡-可莉`）與最新餘額；點擊標題快速命名、點擊卡片更新餘額，並提供 3 款預設卡面與相簿自訂卡面。 |
+| 🚄 **交通季度報表與快速新增車票** | 涵蓋台灣四期季度 **假1（1–2月）、上（3–6月）、假2（7–8月）、下（9–12月）** 與 1–12 月圖表；內建「**快速新增車票**」視窗，提供 4 組高鐵快選（`板橋->雲林[thsr]` `900`、`[自由座]` `870`、`雲林->板橋[thsr]` `900`、`[自由座]` `870`）、**加入統計支出收入開關**（花父母錢時關閉即僅計交通總花費）、**自由座(高鐵)可調差額** 與 **學生／早鳥折扣（預填 88 折可更改）**。 |
+| 🧾 **載具發票中心（防誤差排除）** | 內建原生 **Code 39 手機條碼**（`/XXXXXXX`）、紙本電子發票左側 77 碼 QR Code 相機掃描與 CSV 匯入；家人付款或代刷可一鍵排除或連動刪除關聯記帳。 |
+| 🎨 **6 款替代 App 圖示與主題色盤** | 內建 6 款 3D 精工 App 圖示可於設定即時更換（iOS `setAlternateIconName` / Android `activity-alias`），搭配 8 款活力預設主題色與元件獨立配色；每天 21:00 本地推播提醒記帳。 |
+
+---
+
+## 🎨 替代 App 圖示畫廊（6 款即時切換）
+
+前往 **設定 → App 圖示（替代圖標）**，雙平台皆可自由切換以下 6 款同系列立體錢包圖示：
+
+| 郵政經典綠（預設） | 午夜曜黑 | 落日暖橘 | 海鹽晴空藍 | 電光紫羅蘭 | 櫻花蜜桃粉 |
+| :---: | :---: | :---: | :---: | :---: | :---: |
+| <img src="docs/icons/icon-default.png" width="96" alt="郵政經典綠" /> | <img src="docs/icons/icon-midnight.png" width="96" alt="午夜曜黑" /> | <img src="docs/icons/icon-sunset.png" width="96" alt="落日暖橘" /> | <img src="docs/icons/icon-ocean.png" width="96" alt="海鹽晴空藍" /> | <img src="docs/icons/icon-violet.png" width="96" alt="電光紫羅蘭" /> | <img src="docs/icons/icon-sakura.png" width="96" alt="櫻花蜜桃粉" /> |
+| 預設翡翠質感 | 深色霧面金屬 | 暖橘晚霞活力 | 透亮寶石海藍 | 現代潮流霓虹 | 柔和甜美粉彩 |
 
 ---
 
 ## 🪪 電子票證預設卡面畫廊
 
-新增悠遊卡／一卡通／icash 等電子票證時，系統會從以下 **3 款原生無字卡面** 中隨機挑選一款作為預設封面，也可透過下拉選單即時切換或從相簿匯入自訂卡面：
+新增悠遊卡／一卡通／icash 等電子票證時，系統會隨機挑選以下 **3 款原生無字卡面**，亦可隨時切換或從相簿匯入自訂卡面圖片：
 
 | 青瀾捷影（青藍流線・都會捷運） | 暮光輕軌（暖橘晚霞・海岸列車） | 星夜疾風（午夜霓虹・高鐵光軌） |
 | :---: | :---: | :---: |
-| <img src="PostLedger/Assets.xcassets/DefaultTransitCard.imageset/DefaultTransitCard.png" width="260" alt="青瀾捷影" /> | <img src="PostLedger/Assets.xcassets/TransitCardSunset.imageset/TransitCardSunset.png" width="260" alt="暮光輕軌" /> | <img src="PostLedger/Assets.xcassets/TransitCardNeonNight.imageset/TransitCardNeonNight.png" width="260" alt="星夜疾風" /> |
-| `DefaultTransitCard` | `TransitCardSunset` | `TransitCardNeonNight` |
+| <img src="PostLedger/Assets.xcassets/DefaultTransitCard.imageset/DefaultTransitCard.png" width="240" alt="青瀾捷影" /> | <img src="PostLedger/Assets.xcassets/TransitCardSunset.imageset/TransitCardSunset.png" width="240" alt="暮光輕軌" /> | <img src="PostLedger/Assets.xcassets/TransitCardNeonNight.imageset/TransitCardNeonNight.png" width="240" alt="星夜疾風" /> |
 
 ---
 
-## 🔀 系統資料流架構
+## 🔀 雙平台系統資料流架構
 
 ```mermaid
 flowchart LR
-    A["行動郵局推播通知"] -->|"iOS 27 捷徑自動化"| B["PostNotificationParser"]
-    B -->|"120 秒防重 + 待確認標記"| C["銀行帳戶錢包"]
+    A["郵局 / 中信 / 永豐 推播"] -->|"iOS 捷徑自動化 / Android 通知監聽"| B["銀行通知解析器"]
+    B -->|"120秒防重 + 自動分流銀行"| C["多銀行帳戶錢包"]
     D["QR Code / CSV / 手動發票"] --> E["載具發票收件匣"]
-    E -->|"入帳至銀行 / 現金"| C
-    E -->|"入帳至現金"| F["獨立現金袋"]
-    E -->|"家人付款排除 / 連動刪除"| G["不計入資產誤差"]
-    C --> H["總資產看板 & 分月明細 & 交通季報"]
-    F --> H
-    I["悠遊卡 / 電子票證"] --> H
+    E -->|"入銀行 / 入現金"| C
+    E -->|"入現金"| F["獨立現金袋"]
+    E -->|"非本人付款排除"| G["不計入個人誤差"]
+    H["提款 / 錢包互轉"] -->|"僅本金調餘額 + 手續費入明細"| C
+    I["高鐵 / 車票快速新增"] -->|"可選是否計入個人收支"| J["交通月 / 季與車票總花費"]
+    C --> K["總資產看板 · 月/週明細 · 統計報表"]
+    F --> K
+    L["電子票證 3D 滑動輪播"] --> K
 ```
 
 ---
@@ -70,109 +93,92 @@ flowchart LR
 
 ```text
 PostLedger/
-├── docs/
-│   └── app-icon-rounded.png                 # README 圓角 App Icon
-├── PostLedger/
-│   ├── App/
-│   │   ├── AppContainer.swift               # SwiftData Schema 與 v1 -> v2 無損自動遷移
-│   │   └── PostLedgerApp.swift              # 啟動入口、開機動畫與 URL Scheme 處理
-│   ├── Intents/
-│   │   ├── ImportPostNotificationIntent.swift # iOS 27 捷徑「匯入行動郵局通知」背景 Intent
-│   │   ├── QuickAddTransactionIntent.swift    # Siri / 捷徑「快速記一筆」
-│   │   └── PostLedgerShortcuts.swift          # AppShortcutsProvider 註冊
-│   ├── Models/
-│   │   ├── Enums.swift                      # 錢包類型、收支類型、交通季度、票證封面列舉
-│   │   ├── WalletAccount.swift              # 獨立銀行 / 現金帳戶模型
-│   │   ├── TransitCard.swift                # 電子票證模型（支援 @externalStorage 卡面）
-│   │   ├── CategoryItem.swift               # 消費／收入項目與交通標籤
-│   │   ├── TransactionRecord.swift          # 收支與校正回歸明細模型
-│   │   └── InvoiceRecord.swift              # 載具發票狀態與連動紀錄模型
-│   ├── Services/
-│   │   ├── PostNotificationParser.swift     # 行動郵局通知金額／收支／分類解析器
-│   │   ├── WalletBalanceService.swift       # 多帳戶餘額、總資產與交通月／季統計引擎
-│   │   ├── EInvoiceParser.swift             # 台灣電子發票 77 碼 QR 與 CSV 解析器
-│   │   ├── Code39BarcodeRenderer.swift      # 原生 Code 39 手機條碼繪製
-│   │   ├── ReminderManager.swift            # 每日 21:00 本地推播提醒排程
-│   │   ├── ThemeManager.swift               # 主題色與元件細部配色管理
-│   │   ├── EInvoiceAPIService.swift         # 實驗性電子發票 API 用戶端
-│   │   ├── KeychainHelper.swift             # iOS Keychain 驗證碼安全存取
-│   │   ├── CurrencyFormatter.swift          # 台幣千分位格式化
-│   │   └── AppVersionInfo.swift             # App 版號顯示常數
-│   ├── Views/
-│   │   ├── LaunchSplashView.swift           # Logo 組裝開機載入動畫
-│   │   ├── MainTabView.swift                # 五分頁主架構（總覽／明細／統計／載具／設定）
-│   │   ├── Dashboard/                       # 總資產看板、餘額最高票證、校正回歸與互轉
-│   │   ├── Transactions/                    # 分月明細瀏覽與記帳編輯器
-│   │   ├── Analytics/                       # 交通四期季報、月圖表與全部分類圓餅圖
-│   │   ├── Invoices/                        # 載具條碼、發票收件匣與相機 QR 掃描
-│   │   └── Settings/                        # 銀行／票證管理、主題配色、開發者模式與捷徑教學
-│   ├── Assets.xcassets/                     # AppIcon、LaunchLogo 與 3 款電子票證封面
-│   └── Info.plist
-├── PostLedgerTests/                         # XCTest 單元測試（通知解析、餘額季報、發票解碼）
-├── PostLedger.xcodeproj/
-├── project.yml                              # XcodeGen 專案描述檔
-└── .gitignore
+├── .github/workflows/release-ipa.yml         # 雙平台 CI：Xcode 27 (iOS IPA) + Ubuntu Gradle (Android APK)
+├── docs/                                     # 圓角 App Icon 畫廊與歷史版本開發紀錄
+├── PostLedger/                               # 📱 iOS 27 原生 App（Swift 6.0 / SwiftUI / SwiftData）
+│   ├── App/                                  # AppContainer（無損遷移＋互轉校正）、PostLedgerApp
+│   ├── Intents/                              # 郵局／中信／永豐 iOS 捷徑 App Intents
+│   ├── Models/                               # WalletAccount、TransactionRecord、TransitCard、InvoiceRecord、Enums
+│   ├── Services/                             # PostNotificationParser、WalletBalanceService、EInvoiceParser、Code39、ThemeManager
+│   ├── Views/                                # Dashboard（3D 票證輪播）、Transactions（月／週明細）、Analytics（快速車票）、Invoices、Settings（替代圖示）
+│   └── Assets.xcassets/                      # 6 款 AppIcon + 預覽圖 + 3 款電子票證封面
+├── PostLedgerTests/                          # iOS XCTest 單元測試
+├── PostLedger.xcodeproj/ & project.yml       # Xcode 專案與 XcodeGen 描述檔
+└── android/                                  # 🤖 Android 原生 App（AOS 1.0.0 · Kotlin 2.0 / Jetpack Compose / Room）
+    ├── settings.gradle.kts & build.gradle.kts
+    └── app/src/
+        ├── main/
+        │   ├── AndroidManifest.xml           # 6 組 activity-alias 替代圖示、NotificationListenerService、Deep Link
+        │   ├── java/com/postledger/app/
+        │   │   ├── data/                     # Room Entities、DAO、PostLedgerDatabase、Enums
+        │   │   ├── service/                  # LedgerCalculations、BankNotificationParser、EInvoiceParser、Code39、NotificationListener、Reminder
+        │   │   ├── viewmodel/                # PostLedgerViewModel
+        │   │   ├── ui/                       # Material 3 Theme、5 分頁 Compose UI（總覽／明細／統計／載具／設定）
+        │   │   └── MainActivity.kt
+        │   └── res/                          # 6 款 mipmap/drawable 啟動圖示與 3 款電子票證封面
+        └── test/java/com/postledger/app/     # Android JVM JUnit 核心邏輯單元測試
 ```
 
 ---
 
-## ⚡ 行動郵局 iOS 27 捷徑自動記帳設定
+## ⚡ 銀行推播自動收錄設定（郵局／中信／永豐）
 
-1. 開啟 **行動郵局 App** → 右下角 **更多** → **設定** → **通知設定** → 開啟 **存簿儲金帳務異動推播通知**。
-2. 開啟 iPhone 內建 **捷徑 App** → 切換至 **自動化** 分頁 → 點右上角 **`+`**。
-3. 觸發條件選擇 **收到通知時** → App 選擇 **行動郵局** → 開啟 **立即執行**（可關閉執行通知）。
-4. 加入動作搜尋 **郵袋記帳** → 選擇 **匯入行動郵局通知**。
-5. 將 `通知標題` 綁定捷徑輸入的 **標題**、`通知內容` 綁定捷徑輸入的 **內文**（`通知時間` 留空即可），返回即自動儲存生效。
+### 📱 iOS 27（捷徑自動化）
+1. 在 **行動郵局**、**中國信託 Home Bank** 或 **永豐行動銀行／DAWHO** App 內開啟帳務異動／刷卡消費推播通知。
+2. 開啟 iPhone **捷徑 App** → **自動化** → 點右上角 **`+`**。
+3. 觸發條件選 **收到通知時** → 選擇對應銀行 App → 開啟 **立即執行（不須詢問）**。
+4. 加入動作搜尋 **郵袋記帳** → 選擇 **匯入銀行推播通知（郵局／中信／永豐）**。
+5. `來源銀行` 維持 **自動偵測**（或指定銀行），綁定 **通知標題** 與 **通知內容** 變數即可自動分流入帳至對應銀行帳戶。
+
+### 🤖 Android（AOS 內建背景監聽）
+1. 開啟 **郵袋記帳（Android 版）** → **設定** → **銀行通知自動收錄（郵局／中信／永豐）**。
+2. 點擊 **前往系統開啟「通知存取權」**，勾選允許 **郵袋記帳銀行通知自動收錄**。
+3. 日後收到行動郵局、中國信託（Home Bank）或永豐銀行／DAWHO 推播時，系統即於背景自動解析金額、收支方向與分類並分流入帳（可於同一頁面使用內建範本測試）。
 
 ---
 
-## 🛠️ Mac 建置、測試與無損更新
+## 🛠️ 雙平台建置、測試與無損更新
 
-### 環境需求
-- **Xcode 27+**（`Swift 6.0`、`iOS 27.0 SDK`，無任何第三方依賴套件）
-- 若需以 XcodeGen 重新產生專案檔，可於專案根目錄執行 `xcodegen generate`。
-
-### 1. 下載或更新原始碼
-```bash
-# 初次下載
-git clone https://github.com/Weijie0418subact/PostLedger.git
-cd PostLedger
-
-# 後續更新
-git pull
-```
-
-### 2. 執行單元測試（Xcode）
-打開 `PostLedger.xcodeproj`，任選一台 iPhone 模擬器按下 **`Cmd + U`**，即可驗證 `PostNotificationParserTests`、`WalletBalanceAndQuarterTests` 與 `EInvoiceParserTests`。
-
-### 3. 打包免簽章 `.ipa`（供 SideStore / AltStore / LiveContainer 使用）
+### iOS（macOS + Xcode 27）
 ```bash
 xcodebuild -project PostLedger.xcodeproj \
   -scheme PostLedger \
   -configuration Release \
   -sdk iphoneos \
   -derivedDataPath build \
-  CODE_SIGN_STYLE=Manual \
-  CODE_SIGN_IDENTITY="" \
-  CODE_SIGNING_REQUIRED=NO \
-  CODE_SIGNING_ALLOWED=NO
+  CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO
 
-rm -rf Payload PostLedger.ipa
-mkdir Payload
+rm -rf Payload PostLedger.ipa && mkdir Payload
 cp -R build/Build/Products/Release-iphoneos/PostLedger.app Payload/
-zip -r PostLedger.ipa Payload
-rm -rf Payload
+zip -r PostLedger.ipa Payload && rm -rf Payload
 ```
 
-> **無損保留舊資料提醒**：更新安裝新版 `PostLedger.ipa` 時，**請勿刪除手機或平板上原本的舊版 App**，維持相同的 Bundle Identifier 直接覆蓋安裝，即可完整保留既有的郵局餘額、現金帳目與發票紀錄。
+### Android（JDK 17 + Gradle 8.9）
+```bash
+# 執行核心邏輯單元測試
+gradle -p android testDebugUnitTest
+
+# 編譯 APK
+gradle -p android assembleRelease
+# 產出位於 android/app/build/outputs/apk/release/app-release.apk
+```
+
+### GitHub Actions 自動雙平台發布
+推送 `v*` 標籤（例如 `git tag v2.0.0 && git push origin v2.0.0`）後，GitHub Actions 會自動平行執行：
+- `xcode-27` 編譯打包 `PostLedger.ipa`
+- `ubuntu-latest` 執行 Android 單元測試並編譯簽章 `PostLedger-AOS-1.0.0.apk`
+- 自動將雙平台安裝檔同步發布至 GitHub Releases。
 
 ---
 
 ## 📜 版本演進紀錄（Releases）
 
-| 版本 | 開發階段 | 說明文件 | 備註 |
-| :--- | :--- | :--- | :--- |
-| **`ver1.0.0`** | 第 1 ＋ 第 2 階段 | [ver1.0.0 開發紀錄](docs/releases/ver1.0.0/README.md) | 初版雙獨立錢包、行動郵局捷徑、載具發票、交通季報、Xcode 27 實機編譯修正與 App Icon |
-| **`ver1.0.1b`** | 第 3 階段 | [ver1.0.1b 開發紀錄](docs/releases/ver1.0.1b/README.md) | 總資產看板、多銀行無損遷移、悠遊卡模組、三鐵輕軌拆分、跨行手續費、開機動畫、分月明細、主題調色盤與開發者模式 |
-| **`ver1.0.1c`** | 第 4 階段 | [ver1.0.1c 開發紀錄](docs/releases/ver1.0.1c/README.md) | 3 款隨機電子票證封面、QR 按鈕修復、獨立開發者模式頁、主頁精簡單卡 ＋ 票證總覽頁 |
-| **`ver1.0.1d` (`v2.0.0-beta`)** | 第 5 階段（最新） | 本頁 README | 銀行餘額隱私眼睛開關、主頁銀行齒輪切換、GitHub Actions 雲端自動打包（見 [Releases](https://github.com/Weijie0418subact/PostLedger/releases)） |
+| 版本 | 平台 | 說明 |
+| :--- | :--- | :--- |
+| **`v2.0.0` (`AOS 1.0.0`)** | **iOS 2.0.0 ＋ Android 1.0.0（最新正式版）** | 6 款替代 App 圖示切換、全新原生 Android (AOS 1.0.0) 正式登場、雙平台 GitHub Actions 自動編譯發布與新版 README（見 [Releases](https://github.com/Weijie0418subact/PostLedger/releases/tag/v2.0.0)） |
+| **`v1.3.0B-beta`** | iOS | 電子票證 `票證類型-卡片名稱`（如 `悠遊卡-TPASS`）顯示修正、主頁一鍵命名與淺色卡面膠囊底框強化 |
+| **`v1.3.0a-beta`** | iOS（Pre-release） | 提款／互轉僅手續費入明細（含歷史溯及既往更正）、收支週明細、中信／永豐捷徑支援、iOS 27 電子票證滑動輪播、交通快速新增車票（4 組高鐵快選／父母代付開關／自由座／學生早鳥折扣） |
+| **`v2.0.0-beta`** | iOS | 銀行餘額隱私眼睛開關、主頁銀行齒輪切換、GitHub Actions 雲端自動打包 |
+| **`ver1.0.1c`** | iOS | [ver1.0.1c 開發紀錄](docs/releases/ver1.0.1c/README.md) — 3 款隨機電子票證封面、獨立開發者模式頁與票證總覽頁 |
+| **`ver1.0.1b`** | iOS | [ver1.0.1b 開發紀錄](docs/releases/ver1.0.1b/README.md) — 總資產看板、多銀行無損遷移、悠遊卡模組、三鐵輕軌拆分、跨行手續費、開機動畫、分月明細與主題調色盤 |
+| **`ver1.0.0`** | iOS | [ver1.0.0 開發紀錄](docs/releases/ver1.0.0/README.md) — 初版雙獨立錢包、行動郵局捷徑、載具發票與交通季報 |

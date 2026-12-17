@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Theme customization view allowing vibrant presets, a full primary ColorPicker,
 /// and independent color overrides for buttons, arrows, wallet cards, and charts.
@@ -204,6 +205,143 @@ struct ThemeSettingsView: View {
                 .tint(themeManager.primaryColor)
             if isEnabled.wrappedValue {
                 ColorPicker("選擇「\(title)」", selection: color, supportsOpacity: false)
+            }
+        }
+    }
+}
+
+/// Alternate App Icon switcher in Settings supporting default + 5 themed icon variants.
+struct AppIconPickerView: View {
+    @Environment(ThemeManager.self) private var themeManager
+
+    @State private var activeIcon: AlternateAppIconOption = .from(
+        alternateIconName: UIApplication.shared.alternateIconName
+    )
+    @State private var statusMessage: String?
+    @State private var isErrorMessage: Bool = false
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                // Active Icon Header Preview
+                HStack(spacing: 14) {
+                    Image(activeIcon.previewAssetName)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 64, height: 64)
+                        .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+                        .shadow(color: .black.opacity(0.18), radius: 6, y: 3)
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("目前使用圖示")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text(activeIcon.title)
+                            .font(.headline)
+                        Text(activeIcon.subtitle)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }
+                .padding()
+                .background(Color(.secondarySystemGroupedBackground))
+                .clipShape(RoundedRectangle(cornerRadius: 16))
+
+                if let statusMessage {
+                    HStack(spacing: 8) {
+                        Image(systemName: isErrorMessage ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                            .foregroundStyle(isErrorMessage ? .orange : .green)
+                        Text(statusMessage)
+                            .font(.caption)
+                            .foregroundStyle(.primary)
+                        Spacer()
+                    }
+                    .padding(12)
+                    .background((isErrorMessage ? Color.orange : Color.green).opacity(0.12))
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                }
+
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                    ForEach(AlternateAppIconOption.allCases) { option in
+                        let isSelected = (activeIcon == option)
+                        Button {
+                            selectIcon(option)
+                        } label: {
+                            VStack(spacing: 10) {
+                                ZStack(alignment: .topTrailing) {
+                                    Image(option.previewAssetName)
+                                        .resizable()
+                                        .scaledToFill()
+                                        .frame(width: 80, height: 80)
+                                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                        .shadow(color: .black.opacity(0.16), radius: 8, y: 4)
+
+                                    if isSelected {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .font(.title3)
+                                            .foregroundStyle(themeManager.buttonColor)
+                                            .background(Circle().fill(Color(.systemBackground)).padding(2))
+                                            .offset(x: 6, y: -6)
+                                    }
+                                }
+
+                                VStack(spacing: 2) {
+                                    Text(option.title)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                    Text(option.subtitle)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 14)
+                            .padding(.horizontal, 10)
+                            .background(Color(.secondarySystemGroupedBackground))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .stroke(isSelected ? themeManager.buttonColor : .clear, lineWidth: 2)
+                            )
+                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                Text("點擊任一款式即可更換主畫面 App 圖示；若使用 LiveContainer 等容器側載環境，系統可能會限制動態切換圖示。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 4)
+            }
+            .padding()
+        }
+        .background(Color(.systemGroupedBackground))
+        .navigationTitle("App 圖示")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            activeIcon = .from(alternateIconName: UIApplication.shared.alternateIconName)
+        }
+    }
+
+    private func selectIcon(_ option: AlternateAppIconOption) {
+        guard UIApplication.shared.supportsAlternateIcons else {
+            isErrorMessage = true
+            statusMessage = "目前裝置或環境不支援切換替代 App 圖示。"
+            return
+        }
+        guard activeIcon != option else { return }
+
+        Task { @MainActor in
+            do {
+                try await UIApplication.shared.setAlternateIconName(option.alternateIconName)
+                activeIcon = option
+                isErrorMessage = false
+                statusMessage = "已成功切換為「\(option.title)」圖示。"
+            } catch {
+                isErrorMessage = true
+                statusMessage = "切換圖示失敗：\(error.localizedDescription)"
             }
         }
     }
