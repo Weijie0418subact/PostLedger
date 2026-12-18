@@ -24,6 +24,11 @@ struct DashboardView: View {
     @AppStorage("postledger.dashboard.featuredBankID")
     private var featuredBankIDString: String = ""
 
+    @AppStorage("postledger.dashboard.featuredCashID")
+    private var featuredCashIDString: String = ""
+
+    @State private var selectedBankID: UUID?
+    @State private var selectedCashID: UUID?
     @State private var editorDraft: NewTransactionTarget?
     @State private var editingTransaction: TransactionRecord?
     @State private var reconcilingWallet: WalletAccount?
@@ -32,6 +37,8 @@ struct DashboardView: View {
     @State private var showTransferSheet = false
     @State private var balanceEditingTransitCard: TransitCard?
     @State private var editingTransitCardInfo: TransitCard?
+    @State private var showBankManagerNav = false
+    @State private var showCashManagerNav = false
 
     private var activeBanks: [WalletAccount] {
         wallets
@@ -39,20 +46,14 @@ struct DashboardView: View {
             .sorted { ($0.orderIndex, $0.createdAt) < ($1.orderIndex, $1.createdAt) }
     }
 
-    private var featuredBank: WalletAccount? {
-        if let id = UUID(uuidString: featuredBankIDString),
-           let matched = activeBanks.first(where: { $0.id == id }) {
-            return matched
-        }
-        return activeBanks.min(by: { $0.createdAt < $1.createdAt })
-    }
-
-    private var cashWallet: WalletAccount? {
-        wallets.first(where: { $0.walletType == .cash })
+    private var activeCashWallets: [WalletAccount] {
+        wallets
+            .filter { $0.walletType == .cash && $0.showsOnDashboard }
+            .sorted { ($0.orderIndex, $0.createdAt) < ($1.orderIndex, $1.createdAt) }
     }
 
     private var activeWallets: [WalletAccount] {
-        activeBanks + (cashWallet.map { [$0] } ?? [])
+        activeBanks + activeCashWallets
     }
 
     private var pendingReviewRecords: [TransactionRecord] {
@@ -82,14 +83,22 @@ struct DashboardView: View {
                         pendingReviewBanner
                     }
 
-                    // 2. 銀行錢包區塊 (擇一顯示於主頁，可用齒輪選單切換；預設顯示最早建立的銀行)
-                    if let featuredBank {
-                        walletCard(for: featuredBank, accent: themeManager.bankCardColor)
+                    // 2. 銀行錢包區塊（多間銀行時可左右滑動切換）
+                    if !activeBanks.isEmpty {
+                        swipeableWalletSection(
+                            wallets: activeBanks,
+                            accent: themeManager.bankCardColor,
+                            selectedID: $selectedBankID
+                        )
                     }
 
-                    // 3. 現金錢包卡片
-                    if let cashWallet {
-                        walletCard(for: cashWallet, accent: themeManager.cashCardColor)
+                    // 3. 現金錢包區塊（多現金袋時可左右滑動切換，如鈔票袋／零錢袋）
+                    if !activeCashWallets.isEmpty {
+                        swipeableWalletSection(
+                            wallets: activeCashWallets,
+                            accent: themeManager.cashCardColor,
+                            selectedID: $selectedCashID
+                        )
                     }
 
                     // 4. 悠遊卡／電子票證區塊 (放在現金下方，於設定新增後才顯示)
@@ -97,8 +106,8 @@ struct DashboardView: View {
                         transitCardsSection
                     }
 
-                    // 5. 兩錢包互轉（至少有一個銀行帳戶時顯示）
-                    if !activeBanks.isEmpty {
+                    // 5. 兩錢包互轉（至少有兩個錢包時顯示）
+                    if activeWallets.count >= 2 {
                         transferCard
                     }
 
@@ -112,11 +121,11 @@ struct DashboardView: View {
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
-                        if let cashWallet {
+                        ForEach(activeCashWallets) { cash in
                             Button {
-                                editorDraft = NewTransactionTarget(wallet: cashWallet)
+                                editorDraft = NewTransactionTarget(wallet: cash)
                             } label: {
-                                Label("記一筆「\(cashWallet.name)」", systemImage: "banknote")
+                                Label("記一筆「\(cash.name)」", systemImage: "banknote")
                             }
                         }
                         ForEach(activeBanks) { bank in
@@ -126,7 +135,7 @@ struct DashboardView: View {
                                 Label("記一筆「\(bank.name)」", systemImage: "building.columns")
                             }
                         }
-                        if !activeBanks.isEmpty {
+                        if activeWallets.count >= 2 {
                             Divider()
                             Button {
                                 showTransferSheet = true
@@ -140,6 +149,27 @@ struct DashboardView: View {
                             .foregroundStyle(themeManager.buttonColor)
                     }
                 }
+            }
+            .navigationDestination(isPresented: $showBankManagerNav) {
+                BankAccountManagerView()
+            }
+            .navigationDestination(isPresented: $showCashManagerNav) {
+                CashWalletManagerView()
+            }
+            .onAppear {
+                syncWalletCarouselSelections()
+            }
+            .onChange(of: activeBanks.map(\.id)) { _, _ in
+                syncWalletCarouselSelections()
+            }
+            .onChange(of: activeCashWallets.map(\.id)) { _, _ in
+                syncWalletCarouselSelections()
+            }
+            .onChange(of: selectedBankID) { _, newID in
+                if let newID { featuredBankIDString = newID.uuidString }
+            }
+            .onChange(of: selectedCashID) { _, newID in
+                if let newID { featuredCashIDString = newID.uuidString }
             }
             .sheet(item: $editorDraft) { target in
                 TransactionEditorView(initialWalletAccount: target.wallet)
@@ -202,8 +232,8 @@ struct DashboardView: View {
                 Spacer()
                 Text(
                     hideBankBalance
-                    ? "現金・\(transitCards.count) 票證（已隱藏銀行）"
-                    : "含 \(activeBanks.count) 銀行・現金・\(transitCards.count) 票證"
+                    ? "\(activeCashWallets.count) 現金袋・\(transitCards.count) 票證（已隱藏銀行）"
+                    : "含 \(activeBanks.count) 銀行・\(activeCashWallets.count) 現金袋・\(transitCards.count) 票證"
                 )
                     .font(.caption2.weight(.medium))
                     .foregroundStyle(.white.opacity(0.8))
@@ -259,7 +289,7 @@ struct DashboardView: View {
     private var pendingReviewBanner: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label("有 \(pendingReviewRecords.count) 筆銀行通知待確認分類", systemImage: "bell.badge.fill")
+                Label("有 \(pendingReviewRecords.count) 筆銀行／訂閱扣款待確認", systemImage: "bell.badge.fill")
                     .font(.subheadline.bold())
                     .foregroundStyle(.orange)
                 Spacer()
@@ -296,7 +326,95 @@ struct DashboardView: View {
         .clipShape(RoundedRectangle(cornerRadius: 16))
     }
 
-    private func walletCard(for wallet: WalletAccount, accent: Color) -> some View {
+    private func syncWalletCarouselSelections() {
+        if selectedBankID == nil || !activeBanks.contains(where: { $0.id == selectedBankID }) {
+            if let saved = UUID(uuidString: featuredBankIDString),
+               activeBanks.contains(where: { $0.id == saved }) {
+                selectedBankID = saved
+            } else {
+                selectedBankID = activeBanks.min(by: { $0.createdAt < $1.createdAt })?.id
+            }
+        }
+
+        if selectedCashID == nil || !activeCashWallets.contains(where: { $0.id == selectedCashID }) {
+            if let saved = UUID(uuidString: featuredCashIDString),
+               activeCashWallets.contains(where: { $0.id == saved }) {
+                selectedCashID = saved
+            } else {
+                selectedCashID = activeCashWallets.first?.id
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func swipeableWalletSection(
+        wallets groupWallets: [WalletAccount],
+        accent: Color,
+        selectedID: Binding<UUID?>
+    ) -> some View {
+        if groupWallets.count <= 1, let single = groupWallets.first {
+            walletCard(
+                for: single,
+                accent: accent,
+                siblingWallets: groupWallets,
+                cardIndex: 1,
+                onSelectSibling: { _ in }
+            )
+        } else {
+            let currentID = selectedID.wrappedValue ?? groupWallets.first?.id
+            VStack(spacing: 8) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 12) {
+                        ForEach(Array(groupWallets.enumerated()), id: \.element.id) { idx, wallet in
+                            walletCard(
+                                for: wallet,
+                                accent: accent,
+                                siblingWallets: groupWallets,
+                                cardIndex: idx + 1,
+                                onSelectSibling: { target in
+                                    withAnimation(.snappy(duration: 0.28)) {
+                                        selectedID.wrappedValue = target.id
+                                    }
+                                }
+                            )
+                            .containerRelativeFrame(.horizontal)
+                            .id(wallet.id)
+                        }
+                    }
+                    .scrollTargetLayout()
+                }
+                .scrollTargetBehavior(.viewAligned)
+                .scrollPosition(id: selectedID)
+                .scrollClipDisabled()
+
+                HStack(spacing: 6) {
+                    ForEach(groupWallets) { wallet in
+                        let isCurrent = (wallet.id == currentID)
+                        Button {
+                            withAnimation(.snappy(duration: 0.28)) {
+                                selectedID.wrappedValue = wallet.id
+                            }
+                        } label: {
+                            Capsule()
+                                .fill(isCurrent ? accent : Color.secondary.opacity(0.32))
+                                .frame(width: isCurrent ? 18 : 6, height: 6)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("切換至 \(wallet.name)")
+                    }
+                }
+                .animation(.snappy(duration: 0.22), value: currentID)
+            }
+        }
+    }
+
+    private func walletCard(
+        for wallet: WalletAccount,
+        accent: Color,
+        siblingWallets: [WalletAccount],
+        cardIndex: Int,
+        onSelectSibling: @escaping (WalletAccount) -> Void
+    ) -> some View {
         let stats = WalletBalanceService.summary(
             for: wallet,
             transactions: transactions,
@@ -310,7 +428,15 @@ struct DashboardView: View {
                     .font(.headline)
                     .foregroundStyle(accent)
                 Spacer()
-                if wallet.walletType == .bank {
+                if siblingWallets.count > 1 {
+                    Text("\(cardIndex)/\(siblingWallets.count) ・ 左右滑動")
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(accent.opacity(0.12))
+                        .foregroundStyle(accent)
+                        .clipShape(Capsule())
+                } else if wallet.walletType == .bank {
                     Text(wallet.receivesPostShortcut ? "捷徑預設＋手動" : "銀行帳戶")
                         .font(.caption2.weight(.semibold))
                         .padding(.horizontal, 8)
@@ -411,52 +537,49 @@ struct DashboardView: View {
                 .buttonStyle(.bordered)
                 .tint(themeManager.useCustomButtonColor ? themeManager.buttonColor : accent)
 
-                if wallet.walletType == .bank {
-                    Menu {
-                        if activeBanks.count > 1 {
-                            Section("主頁顯示銀行") {
-                                ForEach(activeBanks) { bank in
-                                    Button {
-                                        featuredBankIDString = bank.id.uuidString
-                                    } label: {
-                                        if bank.id == wallet.id {
-                                            Label(bank.name, systemImage: "checkmark")
-                                        } else {
-                                            Text(bank.name)
-                                        }
+                Menu {
+                    if siblingWallets.count > 1 {
+                        Section(wallet.walletType == .bank ? "快速切換銀行" : "快速切換現金袋") {
+                            ForEach(siblingWallets) { sibling in
+                                Button {
+                                    onSelectSibling(sibling)
+                                } label: {
+                                    if sibling.id == wallet.id {
+                                        Label(sibling.name, systemImage: "checkmark")
+                                    } else {
+                                        Text(sibling.name)
                                     }
                                 }
                             }
                         }
-                        Button {
-                            initialBalanceText = String(format: "%.0f", wallet.initialBalance)
-                            initialBalanceWallet = wallet
-                        } label: {
-                            Label("設定「\(wallet.name)」初始餘額", systemImage: "slider.horizontal.2.square")
-                        }
-                    } label: {
-                        Image(systemName: "gearshape")
-                            .font(.subheadline)
-                            .padding(.vertical, 9)
-                            .padding(.horizontal, 6)
                     }
-                    .buttonStyle(.bordered)
-                    .tint(accent)
-                    .accessibilityLabel("銀行顯示與初始餘額設定")
-                } else {
                     Button {
                         initialBalanceText = String(format: "%.0f", wallet.initialBalance)
                         initialBalanceWallet = wallet
                     } label: {
-                        Image(systemName: "gearshape")
-                            .font(.subheadline)
-                            .padding(.vertical, 9)
-                            .padding(.horizontal, 6)
+                        Label("設定「\(wallet.name)」初始餘額", systemImage: "slider.horizontal.2.square")
                     }
-                    .buttonStyle(.bordered)
-                    .tint(accent)
-                    .accessibilityLabel("設定初始餘額")
+                    Button {
+                        if wallet.walletType == .bank {
+                            showBankManagerNav = true
+                        } else {
+                            showCashManagerNav = true
+                        }
+                    } label: {
+                        Label(
+                            wallet.walletType == .bank ? "管理／新增銀行帳戶" : "管理／新增現金袋",
+                            systemImage: "plus.square.on.square"
+                        )
+                    }
+                } label: {
+                    Image(systemName: "gearshape")
+                        .font(.subheadline)
+                        .padding(.vertical, 9)
+                        .padding(.horizontal, 6)
                 }
+                .buttonStyle(.bordered)
+                .tint(accent)
+                .accessibilityLabel("錢包切換與設定")
             }
         }
         .padding()

@@ -38,7 +38,9 @@ struct TransactionListView: View {
         let banks = wallets
             .filter { $0.walletType == .bank && $0.showsOnDashboard }
             .sorted { ($0.orderIndex, $0.createdAt) < ($1.orderIndex, $1.createdAt) }
-        let cash = wallets.filter { $0.walletType == .cash }
+        let cash = wallets
+            .filter { $0.walletType == .cash && $0.showsOnDashboard }
+            .sorted { ($0.orderIndex, $0.createdAt) < ($1.orderIndex, $1.createdAt) }
         return banks + cash
     }
 

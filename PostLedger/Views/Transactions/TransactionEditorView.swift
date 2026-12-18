@@ -27,6 +27,7 @@ struct TransactionEditorView: View {
     @State private var note: String
     @State private var markReviewed: Bool
     @State private var includeInIncomeExpense: Bool
+    @State private var userManuallyPickedCategory: Bool
 
     init(initialWallet: WalletType = .cash, existingTransaction: TransactionRecord? = nil) {
         self.existingTransaction = existingTransaction
@@ -43,23 +44,27 @@ struct TransactionEditorView: View {
             _note = State(initialValue: tx.note)
             _markReviewed = State(initialValue: !tx.needsReview)
             _includeInIncomeExpense = State(initialValue: !tx.isExcludedFromIncomeExpense)
+            _userManuallyPickedCategory = State(initialValue: true)
         } else {
+            let now = Date.now
             self.initialWalletType = initialWallet
             self.initialAccountID = nil
             _selectedWalletAccountID = State(initialValue: nil)
             _fallbackWalletType = State(initialValue: initialWallet)
             _kind = State(initialValue: .expense)
             _amountText = State(initialValue: "")
-            _date = State(initialValue: .now)
-            _selectedCategoryName = State(initialValue: "午餐費")
+            _date = State(initialValue: now)
+            _selectedCategoryName = State(initialValue: WalletBalanceService.suggestedMealCategory(for: now))
             _merchant = State(initialValue: "")
             _note = State(initialValue: "")
             _markReviewed = State(initialValue: true)
             _includeInIncomeExpense = State(initialValue: true)
+            _userManuallyPickedCategory = State(initialValue: false)
         }
     }
 
     init(initialWalletAccount: WalletAccount) {
+        let now = Date.now
         self.existingTransaction = nil
         self.initialWalletType = initialWalletAccount.walletType
         self.initialAccountID = initialWalletAccount.id
@@ -67,19 +72,22 @@ struct TransactionEditorView: View {
         _fallbackWalletType = State(initialValue: initialWalletAccount.walletType)
         _kind = State(initialValue: .expense)
         _amountText = State(initialValue: "")
-        _date = State(initialValue: .now)
-        _selectedCategoryName = State(initialValue: "午餐費")
+        _date = State(initialValue: now)
+        _selectedCategoryName = State(initialValue: WalletBalanceService.suggestedMealCategory(for: now))
         _merchant = State(initialValue: "")
         _note = State(initialValue: "")
         _markReviewed = State(initialValue: true)
         _includeInIncomeExpense = State(initialValue: true)
+        _userManuallyPickedCategory = State(initialValue: false)
     }
 
     private var activeWallets: [WalletAccount] {
         let banks = wallets
             .filter { $0.walletType == .bank && $0.showsOnDashboard }
             .sorted { ($0.orderIndex, $0.createdAt) < ($1.orderIndex, $1.createdAt) }
-        let cash = wallets.filter { $0.walletType == .cash }
+        let cash = wallets
+            .filter { $0.walletType == .cash && $0.showsOnDashboard }
+            .sorted { ($0.orderIndex, $0.createdAt) < ($1.orderIndex, $1.createdAt) }
         return banks + cash
     }
 
@@ -177,6 +185,7 @@ struct TransactionEditorView: View {
                                 let isSelected = (selectedCategoryName == category.name)
                                 Button {
                                     selectedCategoryName = category.name
+                                    userManuallyPickedCategory = true
                                 } label: {
                                     VStack(spacing: 5) {
                                         Image(systemName: category.icon)
@@ -252,6 +261,13 @@ struct TransactionEditorView: View {
                 let list = availableCategories
                 if !list.contains(where: { $0.name == selectedCategoryName }), let first = list.first {
                     selectedCategoryName = first.name
+                }
+            }
+            .onChange(of: date) { _, newDate in
+                guard existingTransaction == nil, kind == .expense, !userManuallyPickedCategory else { return }
+                let suggested = WalletBalanceService.suggestedMealCategory(for: newDate)
+                if availableCategories.contains(where: { $0.name == suggested }) {
+                    selectedCategoryName = suggested
                 }
             }
         }

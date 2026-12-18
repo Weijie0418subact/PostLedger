@@ -256,6 +256,487 @@ private struct BankEditorSheet: View {
     }
 }
 
+// MARK: - Cash Wallet Manager (v2.0.1 Multi-Cash Pouches: 鈔票袋 / 零錢袋)
+
+struct CashWalletManagerView: View {
+    @Environment(\.modelContext) private var modelContext
+    @Environment(ThemeManager.self) private var themeManager
+
+    @Query(sort: \WalletAccount.createdAt)
+    private var wallets: [WalletAccount]
+
+    @Query
+    private var transactions: [TransactionRecord]
+
+    @State private var showAddSheet = false
+    @State private var editingCash: WalletAccount?
+    @State private var deletingCash: WalletAccount?
+
+    private var activeCashWallets: [WalletAccount] {
+        wallets
+            .filter { $0.walletType == .cash && $0.showsOnDashboard }
+            .sorted { ($0.orderIndex, $0.createdAt) < ($1.orderIndex, $1.createdAt) }
+    }
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(activeCashWallets) { cash in
+                    let balance = WalletBalanceService.balance(
+                        for: cash,
+                        transactions: transactions,
+                        allWallets: wallets
+                    )
+                    Button {
+                        editingCash = cash
+                    } label: {
+                        HStack {
+                            Image(systemName: "banknote.fill")
+                                .foregroundStyle(themeManager.cashCardColor)
+                                .frame(width: 28)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(cash.name)
+                                    .font(.subheadline.weight(.semibold))
+                                Text("目前餘額：\(CurrencyFormatter.format(balance))")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption)
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        if activeCashWallets.count > 1 {
+                            Button(role: .destructive) {
+                                deletingCash = cash
+                            } label: {
+                                Label("刪除", systemImage: "trash")
+                            }
+                            .tint(.red)
+                        }
+                    }
+                }
+            } header: {
+                Text("已啟用的現金袋（主頁左右滑動快速切換）")
+            } footer: {
+                Text("可自由新增多個現金袋（例如「鈔票袋」、「零錢袋」、「備用金」），原有「現金」帳戶與歷史紀錄會完整保留且自動相容。")
+            }
+        }
+        .navigationTitle("現金袋管理")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    showAddSheet = true
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .tint(themeManager.buttonColor)
+            }
+        }
+        .sheet(isPresented: $showAddSheet) {
+            CashWalletEditorSheet(existingCash: nil, existingCashWallets: activeCashWallets)
+        }
+        .sheet(item: $editingCash) { cash in
+            CashWalletEditorSheet(existingCash: cash, existingCashWallets: activeCashWallets)
+        }
+        .alert("移除現金袋", isPresented: Binding(
+            get: { deletingCash != nil },
+            set: { if !$0 { deletingCash = nil } }
+        )) {
+            Button("取消", role: .cancel) { deletingCash = nil }
+            Button("僅從主畫面隱藏（保留歷史明細）") {
+                if let cash = deletingCash {
+                    cash.isVisibleOnDashboard = false
+                    try? modelContext.save()
+                }
+                deletingCash = nil
+            }
+            Button("永久刪除現金袋與其明細", role: .destructive) {
+                if let cash = deletingCash {
+                    for tx in transactions where WalletBalanceService.matches(transaction: tx, wallet: cash, allWallets: wallets) {
+                        modelContext.delete(tx)
+                    }
+                    modelContext.delete(cash)
+                    try? modelContext.save()
+                }
+                deletingCash = nil
+            }
+            .tint(.red)
+        } message: {
+            Text("您可以選擇僅隱藏「\(deletingCash?.name ?? "")」以保留歷史明細，或永久刪除該現金袋與關聯紀錄。")
+        }
+    }
+}
+
+private struct CashWalletEditorSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var modelContext
+    @Environment(ThemeManager.self) private var themeManager
+
+    let existingCash: WalletAccount?
+    let existingCashWallets: [WalletAccount]
+
+    @State private var name: String
+    @State private var initialBalanceText: String
+
+    private let suggestions = ["現金", "鈔票袋", "零錢袋", "備用金", "旅遊現金", "零用錢"]
+
+    init(existingCash: WalletAccount?, existingCashWallets: [WalletAccount]) {
+        self.existingCash = existingCash
+        self.existingCashWallets = existingCashWallets
+        _name = State(initialValue: existingCash?.name ?? "")
+        _initialBalanceText = State(initialValue: existingCash.map { String(format: "%.0f", $0.initialBalance) } ?? "0")
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("現金袋名稱") {
+                    TextField("例如：鈔票袋、零錢袋、備用金", text: $name)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(suggestions, id: \.self) { item in
+                                Button(item) {
+                                    name = item
+                                }
+                                .font(.caption)
+                                .buttonStyle(.bordered)
+                                .tint(name == item ? themeManager.buttonColor : .secondary)
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+
+                Section("初始餘額") {
+                    HStack {
+                        Text("初始餘額 (NT$)")
+                        TextField("0", text: $initialBalanceText)
+                            .keyboardType(.decimalPad)
+                            .multilineTextAlignment(.trailing)
+                    }
+                }
+            }
+            .navigationTitle(existingCash == nil ? "新增現金袋" : "編輯現金袋")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("儲存") {
+                        saveCashWallet()
+                    }
+                    .tint(themeManager.buttonColor)
+                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+    }
+
+    private func saveCashWallet() {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let initialBalance = Double(initialBalanceText.replacingOccurrences(of: ",", with: "")) ?? 0
+
+        if let existingCash {
+            existingCash.name = trimmed
+            existingCash.initialBalance = initialBalance
+            existingCash.isVisibleOnDashboard = true
+        } else {
+            let nextOrder = (existingCashWallets.map(\.orderIndex).max() ?? -1) + 1
+            let created = WalletAccount(
+                walletType: .cash,
+                name: trimmed,
+                initialBalance: initialBalance,
+                isVisibleOnDashboard: true,
+                sortOrder: nextOrder
+            )
+            modelContext.insert(created)
+        }
+        try? modelContext.save()
+        dismiss()
+    }
+}
+
+// MARK: - Subscription Auto-Import Manager (v2.0.1)
+
+struct SubscriptionManagerView: View {
+    @Environment(\.modelContext) private var modelContext
+    @Environment(ThemeManager.self) private var themeManager
+
+    @Query(sort: \SubscriptionRule.billingDay)
+    private var subscriptions: [SubscriptionRule]
+
+    @State private var showAddSheet = false
+    @State private var editingRule: SubscriptionRule?
+
+    private var monthlyActiveTotal: Double {
+        subscriptions.filter(\.isEnabled).reduce(0.0) { $0 + $1.amount }
+    }
+
+    var body: some View {
+        List {
+            if subscriptions.isEmpty {
+                Section {
+                    ContentUnavailableView(
+                        "尚未設定訂閱項目",
+                        systemImage: "repeat.circle",
+                        description: Text("點擊右上角「＋」新增每月固定扣款（例如：每月 16 日 Disney+ NT$ 260），銀行捷徑偵測到同日同金額扣款時將自動帶入並提醒確認。")
+                    )
+                }
+            } else {
+                Section {
+                    HStack {
+                        Label("啟用中每月訂閱合計", systemImage: "repeat.circle.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(themeManager.primaryColor)
+                        Spacer()
+                        Text(CurrencyFormatter.format(monthlyActiveTotal))
+                            .font(.headline.bold().monospacedDigit())
+                    }
+                }
+
+                Section {
+                    ForEach(subscriptions) { rule in
+                        HStack(spacing: 12) {
+                            Button {
+                                editingRule = rule
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: "tv.fill")
+                                        .foregroundStyle(rule.isEnabled ? themeManager.primaryColor : .secondary)
+                                        .frame(width: 28)
+
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        HStack(spacing: 6) {
+                                            Text(rule.name)
+                                                .font(.subheadline.weight(.semibold))
+                                                .foregroundStyle(rule.isEnabled ? .primary : .secondary)
+                                            Text("每月 \(rule.billingDay) 日")
+                                                .font(.caption2.weight(.semibold))
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background(themeManager.primaryColor.opacity(0.12))
+                                                .foregroundStyle(themeManager.primaryColor)
+                                                .clipShape(Capsule())
+                                        }
+                                        Text("\(CurrencyFormatter.format(rule.amount)) ・ \(rule.categoryName)")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                }
+                            }
+                            .buttonStyle(.plain)
+
+                            Toggle("", isOn: Binding(
+                                get: { rule.isEnabled },
+                                set: { newVal in
+                                    rule.isEnabled = newVal
+                                    try? modelContext.save()
+                                }
+                            ))
+                            .labelsHidden()
+                            .tint(themeManager.buttonColor)
+                        }
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                            Button(role: .destructive) {
+                                modelContext.delete(rule)
+                                try? modelContext.save()
+                            } label: {
+                                Label("刪除", systemImage: "trash")
+                            }
+                            .tint(.red)
+                        }
+                    }
+                } header: {
+                    Text("訂閱清單（訂閱內容 - 訂閱費用 - 訂閱日期）")
+                } footer: {
+                    Text("當銀行捷徑在該日偵測到相同金額之扣款時，會自動帶入「[訂閱內容] 訂閱費」並標記為待確認，方便您核對。")
+                }
+            }
+        }
+        .navigationTitle("訂閱費自動帶入")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    showAddSheet = true
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .tint(themeManager.buttonColor)
+            }
+        }
+        .sheet(isPresented: $showAddSheet) {
+            SubscriptionEditorSheet(existingRule: nil)
+        }
+        .sheet(item: $editingRule) { rule in
+            SubscriptionEditorSheet(existingRule: rule)
+        }
+    }
+}
+
+private struct SubscriptionEditorSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var modelContext
+    @Environment(ThemeManager.self) private var themeManager
+
+    @Query(sort: \CategoryItem.sortOrder)
+    private var categories: [CategoryItem]
+
+    let existingRule: SubscriptionRule?
+
+    @State private var name: String
+    @State private var amountText: String
+    @State private var billingDay: Int
+    @State private var categoryName: String
+    @State private var note: String
+    @State private var isEnabled: Bool
+
+    private let suggestions = ["Disney+", "Netflix", "Spotify", "YouTube Premium", "iCloud+", "Apple Music", "ChatGPT"]
+
+    private var expenseCategories: [CategoryItem] {
+        categories.filter { !$0.isIncome && !$0.archived }
+    }
+
+    init(existingRule: SubscriptionRule?) {
+        self.existingRule = existingRule
+        _name = State(initialValue: existingRule?.name ?? "")
+        _amountText = State(initialValue: existingRule.map { String(format: "%.0f", $0.amount) } ?? "")
+        _billingDay = State(initialValue: existingRule?.billingDay ?? Calendar.current.component(.day, from: .now))
+        _categoryName = State(initialValue: existingRule?.categoryName ?? "娛樂／訂閱")
+        _note = State(initialValue: existingRule?.note ?? "")
+        _isEnabled = State(initialValue: existingRule?.isEnabled ?? true)
+    }
+
+    private var parsedAmount: Double? {
+        guard let v = Double(amountText.replacingOccurrences(of: ",", with: "").trimmingCharacters(in: .whitespaces)),
+              v > 0 else { return nil }
+        return v
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("訂閱內容") {
+                    TextField("例如：Disney+、Netflix、iCloud+", text: $name)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(suggestions, id: \.self) { item in
+                                Button(item) {
+                                    name = item
+                                }
+                                .font(.caption)
+                                .buttonStyle(.bordered)
+                                .tint(name == item ? themeManager.buttonColor : .secondary)
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+
+                Section("訂閱費用與扣款日期") {
+                    HStack {
+                        Text("訂閱費用 (NT$)")
+                        TextField("例如 260", text: $amountText)
+                            .keyboardType(.decimalPad)
+                            .multilineTextAlignment(.trailing)
+                            .fontWeight(.semibold)
+                    }
+
+                    Picker("訂閱日期（每月）", selection: $billingDay) {
+                        ForEach(1...31, id: \.self) { day in
+                            Text("每月 \(day) 號").tag(day)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .tint(themeManager.buttonColor)
+                }
+
+                Section("歸類與狀態") {
+                    Picker("自動帶入分類", selection: $categoryName) {
+                        ForEach(expenseCategories) { cat in
+                            Label(cat.name, systemImage: cat.icon).tag(cat.name)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .tint(themeManager.buttonColor)
+
+                    Toggle("啟用自動比對帶入", isOn: $isEnabled)
+                        .tint(themeManager.buttonColor)
+
+                    TextField("備註（選填）", text: $note)
+                }
+
+                Section {
+                    Text("範例：設定「Disney+」NT$ 260、每月 16 號，當銀行捷徑在 12/16 偵測到扣款 NT$ 260 時，將自動帶入為「Disney+ 訂閱費」並標記待確認。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                if let existingRule {
+                    Section {
+                        Button(role: .destructive) {
+                            modelContext.delete(existingRule)
+                            try? modelContext.save()
+                            dismiss()
+                        } label: {
+                            Label("刪除此訂閱規則", systemImage: "trash")
+                                .foregroundStyle(.red)
+                                .frame(maxWidth: .infinity, alignment: .center)
+                        }
+                        .tint(.red)
+                    }
+                }
+            }
+            .navigationTitle(existingRule == nil ? "新增訂閱費" : "編輯訂閱費")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("儲存") {
+                        saveRule()
+                    }
+                    .tint(themeManager.buttonColor)
+                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || parsedAmount == nil)
+                }
+            }
+        }
+    }
+
+    private func saveRule() {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let amount = parsedAmount else { return }
+
+        if let existingRule {
+            existingRule.name = trimmed
+            existingRule.amount = amount
+            existingRule.billingDay = billingDay
+            existingRule.categoryName = categoryName
+            existingRule.note = note.trimmingCharacters(in: .whitespacesAndNewlines)
+            existingRule.isEnabled = isEnabled
+        } else {
+            let created = SubscriptionRule(
+                name: trimmed,
+                amount: amount,
+                billingDay: billingDay,
+                categoryName: categoryName,
+                note: note.trimmingCharacters(in: .whitespacesAndNewlines),
+                isEnabled: isEnabled
+            )
+            modelContext.insert(created)
+        }
+        try? modelContext.save()
+        dismiss()
+    }
+}
+
 // MARK: - Transit Card (悠遊卡 / 電子票證) Manager (Requirement 3)
 
 struct TransitCardManagerView: View {

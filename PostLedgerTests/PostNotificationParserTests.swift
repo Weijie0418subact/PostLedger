@@ -133,4 +133,67 @@ final class PostNotificationParserTests: XCTestCase {
         XCTAssertEqual(cardSpend?.merchant, "全聯福利中心")
         XCTAssertEqual(cardSpend?.suggestedCategory, "日用品")
     }
+
+    func testMatchesSubscriptionRuleByDateAndExactAmount() {
+        let disney = SubscriptionRule(
+            name: "Disney+",
+            amount: 260,
+            billingDay: 16,
+            categoryName: "娛樂／訂閱",
+            isEnabled: true
+        )
+        let disabledNetflix = SubscriptionRule(
+            name: "Netflix",
+            amount: 260,
+            billingDay: 16,
+            categoryName: "娛樂／訂閱",
+            isEnabled: false
+        )
+        let monthEndCloud = SubscriptionRule(
+            name: "iCloud+",
+            amount: 90,
+            billingDay: 31,
+            categoryName: "電信／網路費",
+            isEnabled: true
+        )
+        let rules = [disabledNetflix, disney, monthEndCloud]
+
+        // Exact day (12/16) and amount (260) matches Disney+
+        let matchedTx = PostNotificationParser.parse(
+            title: "中國信託消費通知",
+            body: "您尾號8899的中國信託卡於2026/12/16 09:15刷卡消費扣款NT$260元。"
+        )
+        XCTAssertNotNil(matchedTx)
+        let hit = PostNotificationParser.matchSubscription(for: matchedTx!, rules: rules)
+        XCTAssertEqual(hit?.name, "Disney+")
+        XCTAssertEqual(hit?.categoryName, "娛樂／訂閱")
+
+        // Wrong day -> nil
+        let wrongDay = PostNotificationParser.parse(
+            title: "中國信託消費通知",
+            body: "您尾號8899的中國信託卡於2026/12/15 09:15刷卡消費扣款NT$260元。"
+        )!
+        XCTAssertNil(PostNotificationParser.matchSubscription(for: wrongDay, rules: rules))
+
+        // Wrong amount -> nil
+        let wrongAmount = PostNotificationParser.parse(
+            title: "中國信託消費通知",
+            body: "您尾號8899的中國信託卡於2026/12/16 09:15刷卡消費扣款NT$290元。"
+        )!
+        XCTAssertNil(PostNotificationParser.matchSubscription(for: wrongAmount, rules: rules))
+
+        // Income on same day & amount -> nil
+        let income = PostNotificationParser.parse(
+            title: "行動郵局入帳通知",
+            body: "您有一筆金額為新臺幣260元之轉入款項，時間2026/12/16 10:00。"
+        )!
+        XCTAssertNil(PostNotificationParser.matchSubscription(for: income, rules: rules))
+
+        // Day 31 clamps cleanly to Feb 28 in non-leap year 2026
+        let febEnd = PostNotificationParser.parse(
+            title: "永豐信用卡",
+            body: "卡號末四碼4321於2026/02/28 08:00刷卡消費扣款NT$90元。"
+        )!
+        XCTAssertEqual(PostNotificationParser.matchSubscription(for: febEnd, rules: rules)?.name, "iCloud+")
+    }
 }

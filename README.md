@@ -6,10 +6,11 @@
 
 **專為台灣日常收支設計的 iOS 27 ＋ Android (AOS) 雙平台記帳應用程式**
 
-*多銀行帳戶與隱私遮蔽 · 獨立現金袋 · 郵局／中信／永豐自動收錄 · 電子票證 3D 滑動輪播 · 月／週明細 · 載具發票 · 交通季度報表與高鐵車票快選 · 6 款替代 App 圖示*
+*多銀行帳戶與左右滑動切換 · 多現金袋（鈔票／零錢袋） · 郵局／中信／永豐推播與訂閱費自動帶入 · 依時間預選早／午／晚餐 · 電子票證 3D 滑動輪播 · 月／週明細 · 載具發票 · 交通季度報表與高鐵車票快選 · 6 款替代 App 圖示*
 
 <p>
-  <img src="https://img.shields.io/badge/Release-v2.0.0%20(AOS%201.0.0)-157F63?style=flat-square" alt="v2.0.0 (AOS 1.0.0)" />
+  <img src="https://img.shields.io/badge/iOS%20Beta-v2.0.1(beta)%20%5Bbuild%208%5D-F59E0B?style=flat-square" alt="iOS v2.0.1(beta)[build 8]" />
+  <img src="https://img.shields.io/badge/Stable-v2.0.0%20(AOS%201.0.0)-157F63?style=flat-square" alt="v2.0.0 (AOS 1.0.0)" />
   <img src="https://img.shields.io/badge/iOS-27.0%2B%20%7C%20SwiftUI%20%2B%20SwiftData-0A84FF?style=flat-square&logo=apple&logoColor=white" alt="iOS 27.0+" />
   <img src="https://img.shields.io/badge/Android-8.0%2B%20%7C%20Compose%20%2B%20Room-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 8.0+" />
   <img src="https://img.shields.io/badge/Banks-郵局%20·%20中信%20·%20永豐-F97316?style=flat-square" alt="Post, CTBC, SinoPac" />
@@ -23,14 +24,15 @@
 
 ## 📦 快速下載與安裝
 
-前往 [GitHub Releases (`v2.0.0`)](https://github.com/Weijie0418subact/PostLedger/releases/tag/v2.0.0) 下載對應平台安裝檔：
+前往 [GitHub Releases](https://github.com/Weijie0418subact/PostLedger/releases) 下載對應平台與版本安裝檔：
 
-| 平台 | 正式版號 | 安裝檔 | 系統需求 | 安裝說明 |
-| :--- | :--- | :--- | :--- | :--- |
-| **iOS** | **`v2.0.0`** (Build 7) | [`PostLedger.ipa`](https://github.com/Weijie0418subact/PostLedger/releases/download/v2.0.0/PostLedger.ipa) | iOS 27.0+ | 使用 SideStore / AltStore / LiveContainer 側載安裝 |
-| **Android (AOS)** | **`v1.0.0`** (Build 1) | [`PostLedger-AOS-1.0.0.apk`](https://github.com/Weijie0418subact/PostLedger/releases/download/v2.0.0/PostLedger-AOS-1.0.0.apk) | Android 8.0+ (API 26+) | 直接下載安裝（開啟允許安裝未知來源應用程式） |
+| 平台 | 版本號 | 定位 | 安裝檔 | 系統需求 | 安裝說明 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **iOS** | **`v2.0.1(beta)[build 8]`** | 最新 iOS Beta（僅 iOS） | [`PostLedger.ipa`](https://github.com/Weijie0418subact/PostLedger/releases/download/v2.0.1-beta/PostLedger.ipa) | iOS 27.0+ | 使用 SideStore / AltStore / LiveContainer 側載覆蓋安裝 |
+| **iOS** | **`v2.0.0`** (Build 7) | 雙平台正式版 | [`PostLedger.ipa`](https://github.com/Weijie0418subact/PostLedger/releases/download/v2.0.0/PostLedger.ipa) | iOS 27.0+ | 使用 SideStore / AltStore / LiveContainer 側載安裝 |
+| **Android (AOS)** | **`v1.0.0`** (Build 1) | 雙平台正式版 | [`PostLedger-AOS-1.0.0.apk`](https://github.com/Weijie0418subact/PostLedger/releases/download/v2.0.0/PostLedger-AOS-1.0.0.apk) | Android 8.0+ (API 26+) | 直接下載安裝（開啟允許安裝未知來源應用程式） |
 
-> **iOS 無損升級提醒**：若手機／平板上已安裝舊版郵袋記帳（`ver1.0.x`、`v1.3.0a`、`v1.3.0B` 或 `v2.0.0-beta`），**請勿刪除舊 App**，維持相同 Bundle ID（`com.postledger.app`）直接覆蓋安裝即可保留所有歷史帳目與票證資料，並自動完成互轉紀錄溯及既往修正。
+> **iOS 無損升級提醒**：若手機／平板上已安裝舊版郵袋記帳（`ver1.0.x`、`v1.3.0a`、`v1.3.0B`、`v2.0.0` 等），**請勿刪除舊 App**，維持相同 Bundle ID（`com.postledger.app`）直接覆蓋安裝即可保留所有歷史帳目與票證資料，並自動完成多現金袋與互轉紀錄遷移。
 
 ---
 
@@ -38,14 +40,16 @@
 
 | 模組 | 功能說明（iOS ＋ Android 雙平台同步提供） |
 | :--- | :--- |
-| 💼 **總資產看板與銀行隱私遮蔽** | 頂部即時彙總 **銀行合計 ＋ 現金餘額 ＋ 電子票證合計**；支援多銀行帳戶、主頁擇一顯示與齒輪切換，以及一鍵「眼睛」隱藏銀行餘額（自動切換為「總資產 (不含銀行資產)」）。 |
-| ⚡ **三家銀行推播自動收錄** | 全面支援 **中華郵政（行動郵局）**、**中國信託（Home Bank / 中信卡）**、**永豐銀行（行動銀行 / DAWHO 大戶）**；智慧過濾帳戶餘額與 `手續費0元`、擷取帳號／卡號末碼並自動分流入帳至對應銀行錢包，120 秒內防重複入帳。<br>・**iOS**：透過原生 App Intents 捷徑自動化背景匯入。<br>・**Android**：內建 `NotificationListenerService` 直接背景監聽通知自動入帳。 |
+| 💼 **總資產看板、多現金袋與左右滑動切換** | 頂部即時彙總 **銀行合計 ＋ 現金餘額 ＋ 電子票證合計**；支援 **多銀行帳戶** 與 **多現金袋**（`v2.0.1(beta)` 起可自訂鈔票袋／零錢袋並完整相容舊版現金），主頁銀行與現金卡片皆可 **左右滑動快速切換**，並提供一鍵「眼睛」隱藏銀行餘額。 |
+| 🔁 **訂閱費自動帶入（iOS `v2.0.1(beta)`）** | 於 **設定 → 訂閱費自動帶入** 維護 `[訂閱內容] - [訂閱費用] - [訂閱日期]`（如每月 16 日 Disney+ 260 元）；當銀行捷徑偵測到同日同金額扣款時，自動帶入「`[訂閱內容] 訂閱費`」並標記待確認。 |
+| 🍱 **智慧依時間預選餐別（iOS `v2.0.1(beta)`）** | 點擊「記一筆」新增支出時，自動依當下時間預先選取 **早餐費（04:00–10:59）**、**午餐費（11:00–15:59）** 或 **晚餐費（16:00–03:59）**，若非餐飲支出可隨時改選其他分類。 |
+| ⚡ **三家銀行推播自動收錄** | 全面支援 **中華郵政（行動郵局）**、**中國信託（Home Bank / 中信卡）**、**永豐銀行（行動銀行 / DAWHO 大戶）**；智慧過濾帳戶餘額與 `手續費0元`、擷取帳號／卡號末碼並自動分流入帳至對應銀行錢包，120 秒內防重複入帳。<br>・**iOS**：透過原生 App Intents 捷徑自動化背景匯入，並結合訂閱規則自動辨識。<br>・**Android**：內建 `NotificationListenerService` 直接背景監聽通知自動入帳。 |
 | 🔄 **提款／錢包互轉（僅手續費入明細）** | 提款或兩錢包互轉時，**互轉本金僅同步調整雙方餘額，不會虛增月／週消費與收入**；僅跨行手續費（預設 `NT$ 5`，可修改或關閉）計入收支明細，並於升級時自動溯及既往更正舊版互轉紀錄。 |
 | 📅 **收支明細「月明細／週明細」** | 支援一鍵切換 **月明細** 與 **週明細（週一至週日）**，提供七日每日消費迷你長條總覽、日期／年月快選、錢包與類型篩選及即時關鍵字搜尋。 |
 | 🚇 **電子票證 3D 滑動輪播** | 主頁採用 iOS 27 Apple Pay 風格層疊滑動卡片，即時查看每張卡片的 **`票證類型-卡片名稱`**（如 `悠遊卡-TPASS`、`悠遊卡-可莉`）與最新餘額；點擊標題快速命名、點擊卡片更新餘額，並提供 3 款預設卡面與相簿自訂卡面。 |
 | 🚄 **交通季度報表與快速新增車票** | 涵蓋台灣四期季度 **假1（1–2月）、上（3–6月）、假2（7–8月）、下（9–12月）** 與 1–12 月圖表；內建「**快速新增車票**」視窗，提供 4 組高鐵快選（`板橋->雲林[thsr]` `900`、`[自由座]` `870`、`雲林->板橋[thsr]` `900`、`[自由座]` `870`）、**加入統計支出收入開關**（花父母錢時關閉即僅計交通總花費）、**自由座(高鐵)可調差額** 與 **學生／早鳥折扣（預填 88 折可更改）**。 |
 | 🧾 **載具發票中心（防誤差排除）** | 內建原生 **Code 39 手機條碼**（`/XXXXXXX`）、紙本電子發票左側 77 碼 QR Code 相機掃描與 CSV 匯入；家人付款或代刷可一鍵排除或連動刪除關聯記帳。 |
-| 🎨 **6 款替代 App 圖示與主題色盤** | 內建 6 款 3D 精工 App 圖示可於設定即時更換（iOS `setAlternateIconName` / Android `activity-alias`），搭配 8 款活力預設主題色與元件獨立配色；每天 21:00 本地推播提醒記帳。 |
+| 🎨 **6 款替代 App 圖示、主題色盤與開發 Note** | 內建 6 款 3D 精工 App 圖示可於設定即時更換（iOS `setAlternateIconName` / Android `activity-alias`），搭配 8 款活力預設主題色、每天 21:00 記帳提醒，以及 **設定 → 開發者模式** 本機自動儲存的新功能靈感 Note 備忘錄（`v2.0.1(beta)`）。 |
 
 ---
 
@@ -163,11 +167,9 @@ gradle -p android assembleRelease
 # 產出位於 android/app/build/outputs/apk/release/app-release.apk
 ```
 
-### GitHub Actions 自動雙平台發布
-推送 `v*` 標籤（例如 `git tag v2.0.0 && git push origin v2.0.0`）後，GitHub Actions 會自動平行執行：
-- `xcode-27` 編譯打包 `PostLedger.ipa`
-- `ubuntu-latest` 執行 Android 單元測試並編譯簽章 `PostLedger-AOS-1.0.0.apk`
-- 自動將雙平台安裝檔同步發布至 GitHub Releases。
+### GitHub Actions 自動發布（雙平台 / iOS Beta 專屬）
+- 推送正式版 `v*` 標籤（例如 `git tag v2.0.0 && git push origin v2.0.0`）時，GitHub Actions 會平行執行 `xcode-27`（`PostLedger.ipa`）與 `ubuntu-latest`（`PostLedger-AOS-1.0.0.apk`），同步發布雙平台安裝檔。
+- 推送 `*-beta` 或 `*-ios*` 標籤（例如 `v2.0.1-beta`）時，會自動略過 Android 編譯，僅建置並發布 iOS `.ipa` 測試版至 GitHub Releases。
 
 ---
 
@@ -175,7 +177,8 @@ gradle -p android assembleRelease
 
 | 版本 | 平台 | 說明 |
 | :--- | :--- | :--- |
-| **`v2.0.0` (`AOS 1.0.0`)** | **iOS 2.0.0 ＋ Android 1.0.0（最新正式版）** | 6 款替代 App 圖示切換、全新原生 Android (AOS 1.0.0) 正式登場、雙平台 GitHub Actions 自動編譯發布與新版 README（見 [Releases](https://github.com/Weijie0418subact/PostLedger/releases/tag/v2.0.0)） |
+| **`v2.0.1(beta)[build 8]`** | **iOS 專屬測試版（Pre-release）** | 訂閱費自動帶入（`[訂閱內容]-[訂閱費用]-[訂閱日期]` 比對銀行扣款並標記待確認）、記帳依時間自動預選早／午／晚餐費、開發者模式新增靈感 Note 欄位、多現金袋（鈔票／零錢袋並相容舊現金）、主頁銀行／現金左右滑動切換、設定「關於」精簡僅留 App 版本（見 [Releases](https://github.com/Weijie0418subact/PostLedger/releases/tag/v2.0.1-beta)） |
+| **`v2.0.0` (`AOS 1.0.0`)** | **iOS 2.0.0 ＋ Android 1.0.0（雙平台正式版）** | 6 款替代 App 圖示切換、全新原生 Android (AOS 1.0.0) 正式登場、雙平台 GitHub Actions 自動編譯發布與新版 README（見 [Releases](https://github.com/Weijie0418subact/PostLedger/releases/tag/v2.0.0)） |
 | **`v1.3.0B-beta`** | iOS | 電子票證 `票證類型-卡片名稱`（如 `悠遊卡-TPASS`）顯示修正、主頁一鍵命名與淺色卡面膠囊底框強化 |
 | **`v1.3.0a-beta`** | iOS（Pre-release） | 提款／互轉僅手續費入明細（含歷史溯及既往更正）、收支週明細、中信／永豐捷徑支援、iOS 27 電子票證滑動輪播、交通快速新增車票（4 組高鐵快選／父母代付開關／自由座／學生早鳥折扣） |
 | **`ver1.0.1d-beta`** | iOS | 銀行餘額隱私眼睛開關、主頁銀行齒輪切換、GitHub Actions 雲端自動打包 |

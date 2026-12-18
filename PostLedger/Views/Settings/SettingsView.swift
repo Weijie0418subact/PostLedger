@@ -13,6 +13,9 @@ struct SettingsView: View {
     @Query(sort: \TransitCard.sortOrder)
     private var transitCards: [TransitCard]
 
+    @Query(sort: \SubscriptionRule.billingDay)
+    private var subscriptions: [SubscriptionRule]
+
     @AppStorage("postledger.developerModeEnabled")
     private var developerModeEnabled: Bool = false
 
@@ -22,6 +25,14 @@ struct SettingsView: View {
 
     private var activeBankCount: Int {
         wallets.filter { $0.walletType == .bank && $0.showsOnDashboard }.count
+    }
+
+    private var activeCashCount: Int {
+        wallets.filter { $0.walletType == .cash && $0.showsOnDashboard }.count
+    }
+
+    private var activeSubscriptionCount: Int {
+        subscriptions.filter(\.isEnabled).count
     }
 
     var body: some View {
@@ -42,12 +53,34 @@ struct SettingsView: View {
                     }
 
                     NavigationLink {
+                        CashWalletManagerView()
+                    } label: {
+                        HStack {
+                            Label("現金袋管理", systemImage: "banknote.fill")
+                            Spacer()
+                            Text(activeCashCount == 0 ? "無" : "\(activeCashCount) 個")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    NavigationLink {
                         TransitCardManagerView()
                     } label: {
                         HStack {
                             Label("電子票證（悠遊卡）管理", systemImage: "creditcard.and.123")
                             Spacer()
                             Text(transitCards.isEmpty ? "無" : "\(transitCards.count) 張")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    NavigationLink {
+                        SubscriptionManagerView()
+                    } label: {
+                        HStack {
+                            Label("訂閱費自動帶入", systemImage: "repeat.circle.fill")
+                            Spacer()
+                            Text(activeSubscriptionCount == 0 ? "無" : "\(activeSubscriptionCount) 項")
                                 .foregroundStyle(.secondary)
                         }
                     }
@@ -154,10 +187,6 @@ struct SettingsView: View {
 
                 Section("關於郵袋記帳") {
                     LabeledContent("App 版本", value: AppVersionInfo.versionString)
-                    LabeledContent("版本定位", value: AppVersionInfo.editionTitle)
-                    LabeledContent("適用系統", value: "iOS 27+ / Android 8.0+")
-                    LabeledContent("錢包架構", value: "多銀行帳戶 ＋ 現金 ＋ 電子票證")
-                    LabeledContent("交通季度", value: "假1(1-2) / 上(3-6) / 假2(7-8) / 下(9-12)")
                 }
             }
             .navigationTitle("設定")
@@ -174,9 +203,8 @@ struct DeveloperModeSettingsView: View {
     @AppStorage("postledger.developerModeEnabled")
     private var developerModeEnabled: Bool = false
 
-    @State private var currentAppIcon: AlternateAppIconOption = .from(
-        alternateIconName: UIApplication.shared.alternateIconName
-    )
+    @AppStorage("postledger.developerMode.ideaNotes")
+    private var developerNotes: String = ""
 
     @AppStorage("postledger.einvoice.apiSyncEnabled")
     private var apiSyncEnabled: Bool = false
@@ -186,6 +214,8 @@ struct DeveloperModeSettingsView: View {
 
     @State private var verifyCodeInput: String = KeychainHelper.load(forKey: "einvoice.verifyCode") ?? ""
     @State private var keySavedMessage: String?
+    @State private var copiedNotesBanner: Bool = false
+    @State private var showClearNotesConfirm: Bool = false
 
     var body: some View {
         Form {
@@ -211,6 +241,78 @@ struct DeveloperModeSettingsView: View {
                 Text("測試工具與教學")
             } footer: {
                 Text("關閉開發者模式會隱藏載具範例發票、5 秒測試通知與捷徑解析測試工具，讓日常介面更乾淨。")
+            }
+
+            Section {
+                ZStack(alignment: .topLeading) {
+                    if developerNotes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text("想到什麼新功能、UI 想法或待修項目，都可以先記在這裡（會自動儲存在本機）…")
+                            .font(.subheadline)
+                            .foregroundStyle(.tertiary)
+                            .padding(.top, 8)
+                            .padding(.leading, 4)
+                            .allowsHitTesting(false)
+                    }
+                    TextEditor(text: $developerNotes)
+                        .font(.subheadline)
+                        .frame(minHeight: 160)
+                }
+
+                HStack(spacing: 12) {
+                    Button {
+                        let comps = Calendar.current.dateComponents([.month, .day], from: .now)
+                        let stamp = String(format: "%02d/%02d", comps.month ?? 1, comps.day ?? 1)
+                        if developerNotes.isEmpty {
+                            developerNotes = "[\(stamp)] "
+                        } else if developerNotes.hasSuffix("\n") {
+                            developerNotes += "[\(stamp)] "
+                        } else {
+                            developerNotes += "\n[\(stamp)] "
+                        }
+                    } label: {
+                        Label("插入日期", systemImage: "calendar.badge.plus")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(themeManager.buttonColor)
+
+                    Button {
+                        UIPasteboard.general.string = developerNotes
+                        copiedNotesBanner = true
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .seconds(1.8))
+                            copiedNotesBanner = false
+                        }
+                    } label: {
+                        Label(copiedNotesBanner ? "已複製" : "複製", systemImage: copiedNotesBanner ? "checkmark" : "doc.on.doc")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(copiedNotesBanner ? .green : themeManager.buttonColor)
+                    .disabled(developerNotes.isEmpty)
+
+                    Spacer()
+
+                    Button(role: .destructive) {
+                        showClearNotesConfirm = true
+                    } label: {
+                        Label("清空", systemImage: "trash")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(.red)
+                    .disabled(developerNotes.isEmpty)
+                }
+            } header: {
+                HStack {
+                    Text("開發靈感 Note（新功能備忘錄）")
+                    Spacer()
+                    Text("\(developerNotes.count) 字")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            } footer: {
+                Text("輸入內容會即時自動儲存，不會隨重新啟動或覆蓋更新遺失。")
             }
 
             Section {
@@ -247,12 +349,23 @@ struct DeveloperModeSettingsView: View {
         }
         .navigationTitle("開發者模式")
         .navigationBarTitleDisplayMode(.inline)
+        .alert("確定要清空所有開發 Note？", isPresented: $showClearNotesConfirm) {
+            Button("取消", role: .cancel) {}
+            Button("清空", role: .destructive) {
+                developerNotes = ""
+            }
+        } message: {
+            Text("清空後將無法復原，建議可先點擊「複製」備份。")
+        }
     }
 }
 
 struct ShortcutGuideAndTesterView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(ThemeManager.self) private var themeManager
+
+    @Query(sort: \SubscriptionRule.billingDay)
+    private var subscriptions: [SubscriptionRule]
 
     @State private var selectedBank: SupportedShortcutBank = .auto
     @State private var sampleTitle = "行動郵局通知"
@@ -377,6 +490,12 @@ struct ShortcutGuideAndTesterView: View {
                     sampleBody = "卡號末四碼4321於2026/12/15 19:05在全聯福利中心刷卡消費TWD 486元。"
                     runParsePreview()
                 }
+                Button("訂閱扣款測試（12/16 扣款 260 元）") {
+                    selectedBank = .auto
+                    sampleTitle = "中國信託消費通知"
+                    sampleBody = "您尾號8899的中國信託卡於2026/12/16 09:15刷卡消費扣款NT$260元。"
+                    runParsePreview()
+                }
             }
         }
         .navigationTitle("銀行通知捷徑設定")
@@ -403,13 +522,20 @@ struct ShortcutGuideAndTesterView: View {
             receivedAt: .now,
             preferredBank: selectedBank
         ) {
+            let matchedSub = PostNotificationParser.matchSubscription(for: parsed, rules: subscriptions)
+            let subLine: String
+            if let matchedSub {
+                subLine = "\n訂閱比對：已符合「\(matchedSub.name) 訂閱費」（每月 \(matchedSub.billingDay) 日・\(matchedSub.categoryName)）"
+            } else {
+                subLine = ""
+            }
             parseResultText = """
             辨識銀行：\(parsed.detectedBank.displayName)
             辨識結果：\(parsed.kind.displayName)
             金額：\(CurrencyFormatter.format(parsed.amount))
-            推測分類：\(parsed.suggestedCategory)\(parsed.isTransport ? "（計入交通費）" : "")
-            商家／摘要：\(parsed.merchant)
-            帳號末碼：\(parsed.accountTail ?? "未偵測")
+            推測分類：\(matchedSub?.categoryName ?? parsed.suggestedCategory)\(parsed.isTransport && matchedSub == nil ? "（計入交通費）" : "")
+            商家／摘要：\(matchedSub.map { "\($0.name) 訂閱費" } ?? parsed.merchant)
+            帳號末碼：\(parsed.accountTail ?? "未偵測")\(subLine)
             """
         } else {
             parseResultText = "無法從文字解析出金額，請確認內文包含數字金額。"
@@ -426,6 +552,8 @@ struct ShortcutGuideAndTesterView: View {
         ) {
             if outcome.wasDuplicate {
                 importSuccessMessage = "相同通知已在 2 分鐘內匯入過，已自動略過。"
+            } else if let subName = outcome.matchedSubscriptionName {
+                importSuccessMessage = "已寫入「\(outcome.record.displayWalletBadge)」並自動帶入訂閱「\(subName) 訂閱費」\(CurrencyFormatter.format(outcome.record.amount))（已標記待確認）。"
             } else {
                 importSuccessMessage = "已寫入「\(outcome.record.displayWalletBadge)」：\(outcome.record.kind.displayName) \(CurrencyFormatter.format(outcome.record.amount))（\(outcome.record.categoryName)）。"
             }

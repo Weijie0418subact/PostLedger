@@ -42,7 +42,12 @@ struct ImportPostNotificationIntent: AppIntent {
         }
 
         let record = outcome.record
-        let summary = "已自動記入「\(record.displayWalletBadge)」：\(record.kind.displayName) \(CurrencyFormatter.format(record.amount))（\(record.categoryName)）"
+        let summary: String
+        if let subName = outcome.matchedSubscriptionName {
+            summary = "已自動帶入「\(subName) 訂閱費」（請開啟 App 確認）：記入「\(record.displayWalletBadge)」\(CurrencyFormatter.format(record.amount))（\(record.categoryName)）"
+        } else {
+            summary = "已自動記入「\(record.displayWalletBadge)」：\(record.kind.displayName) \(CurrencyFormatter.format(record.amount))（\(record.categoryName)）"
+        }
         return .result(dialog: IntentDialog(stringLiteral: summary))
     }
 }

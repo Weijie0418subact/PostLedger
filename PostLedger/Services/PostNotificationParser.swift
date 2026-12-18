@@ -20,6 +20,7 @@ struct ParsedPostNotification: Sendable, Equatable {
 struct PostImportOutcome {
     let record: TransactionRecord
     let wasDuplicate: Bool
+    let matchedSubscriptionName: String?
 }
 
 /// Parses Taiwan bank push notifications (行動郵局、中國信託、永豐銀行／DAWHO) into structured bank transactions.
@@ -132,7 +133,7 @@ struct PostNotificationParser: Sendable {
         )
         if let existing = try? context.fetch(descriptor).first,
            abs(existing.date.timeIntervalSince(parsed.date)) <= 120 {
-            return PostImportOutcome(record: existing, wasDuplicate: true)
+            return PostImportOutcome(record: existing, wasDuplicate: true, matchedSubscriptionName: nil)
         }
 
         // Resolve target Bank account matching detected bank (Post Office / CTBC / SinoPac).
@@ -141,16 +142,41 @@ struct PostNotificationParser: Sendable {
         ))) ?? []
         let targetBank = resolveTargetBank(for: parsed.detectedBank, in: wallets, context: context)
 
+        // Check active subscription rules for exact billing day + amount match on expenses.
+        let subscriptions = (try? context.fetch(FetchDescriptor<SubscriptionRule>(
+            sortBy: [SortDescriptor(\.createdAt)]
+        ))) ?? []
+        let matchedSub = matchSubscription(for: parsed, rules: subscriptions)
+
         // Match against user's current CategoryItem list so custom icons/transport flags are respected.
         let categories = (try? context.fetch(FetchDescriptor<CategoryItem>())) ?? []
-        let matchedCat = categories.first(where: { $0.name == parsed.suggestedCategory })
+        let desiredCategoryName = matchedSub?.categoryName ?? parsed.suggestedCategory
+        let matchedCat = categories.first(where: { $0.name == desiredCategoryName })
 
         let bankPrefix = parsed.detectedBank == .auto ? targetBank.name : parsed.detectedBank.shortName
-        let noteText: String
+        let baseNoteText: String
         if let tail = parsed.accountTail {
-            noteText = "\(bankPrefix) 末碼 \(tail)"
+            baseNoteText = "\(bankPrefix) 末碼 \(tail)"
         } else {
-            noteText = "\(bankPrefix)自動匯入"
+            baseNoteText = "\(bankPrefix)自動匯入"
+        }
+
+        let finalMerchant: String
+        let finalNote: String
+        let finalIcon: String
+        let finalIsTransport: Bool
+
+        if let sub = matchedSub {
+            finalMerchant = "\(sub.name) 訂閱費"
+            let subDetail = "自動符合訂閱「\(sub.name)」（每月 \(sub.billingDay) 日・請確認）"
+            finalNote = "\(subDetail)｜\(baseNoteText)"
+            finalIcon = matchedCat?.icon ?? "tv.fill"
+            finalIsTransport = matchedCat?.isTransport ?? false
+        } else {
+            finalMerchant = parsed.merchant
+            finalNote = baseNoteText
+            finalIcon = matchedCat?.icon ?? parsed.suggestedIcon
+            finalIsTransport = matchedCat?.isTransport ?? parsed.isTransport
         }
 
         let record = TransactionRecord(
@@ -158,11 +184,11 @@ struct PostNotificationParser: Sendable {
             kind: parsed.kind,
             amount: parsed.amount,
             date: parsed.date,
-            categoryName: matchedCat?.name ?? parsed.suggestedCategory,
-            categoryIcon: matchedCat?.icon ?? parsed.suggestedIcon,
-            isTransport: matchedCat?.isTransport ?? parsed.isTransport,
-            note: noteText,
-            merchant: parsed.merchant,
+            categoryName: matchedCat?.name ?? desiredCategoryName,
+            categoryIcon: finalIcon,
+            isTransport: finalIsTransport,
+            note: finalNote,
+            merchant: finalMerchant,
             source: .postShortcut,
             rawNotificationText: parsed.rawText,
             needsReview: true,
@@ -171,7 +197,35 @@ struct PostNotificationParser: Sendable {
         )
         context.insert(record)
         try? context.save()
-        return PostImportOutcome(record: record, wasDuplicate: false)
+        return PostImportOutcome(
+            record: record,
+            wasDuplicate: false,
+            matchedSubscriptionName: matchedSub?.name
+        )
+    }
+
+    /// Matches an expense notification against enabled monthly `SubscriptionRule`s
+    /// by billing day of month (clamped to month length for 29-31) and exact amount.
+    static func matchSubscription(
+        for parsed: ParsedPostNotification,
+        rules: [SubscriptionRule],
+        calendar: Calendar = .current
+    ) -> SubscriptionRule? {
+        guard parsed.kind == .expense else { return nil }
+        let txDay = calendar.component(.day, from: parsed.date)
+        let daysInMonth = calendar.range(of: .day, in: .month, for: parsed.date)?.count ?? 31
+
+        let matches = rules.filter { rule in
+            guard rule.isEnabled, rule.amount > 0 else { return false }
+            let effectiveDay = min(max(rule.billingDay, 1), daysInMonth)
+            guard txDay == effectiveDay else { return false }
+            return abs(parsed.amount - rule.amount) < 0.01
+        }
+        guard !matches.isEmpty else { return nil }
+        if let nameHit = matches.first(where: { parsed.rawText.localizedCaseInsensitiveContains($0.name) }) {
+            return nameHit
+        }
+        return matches.first
     }
 
     @MainActor

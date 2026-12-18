@@ -46,12 +46,14 @@ struct InvoiceCenterView: View {
             .sorted { ($0.orderIndex, $0.createdAt) < ($1.orderIndex, $1.createdAt) }
     }
 
-    private var cashWallet: WalletAccount? {
-        wallets.first(where: { $0.walletType == .cash })
+    private var activeCashWallets: [WalletAccount] {
+        wallets
+            .filter { $0.walletType == .cash && $0.showsOnDashboard }
+            .sorted { ($0.orderIndex, $0.createdAt) < ($1.orderIndex, $1.createdAt) }
     }
 
     private var activeWallets: [WalletAccount] {
-        activeBanks + (cashWallet.map { [$0] } ?? [])
+        activeBanks + activeCashWallets
     }
 
     private var filteredInvoices: [InvoiceRecord] {
@@ -347,7 +349,7 @@ struct InvoiceCenterView: View {
                     }
 
                     Button {
-                        importingInvoiceTarget = InvoiceImportDraft(invoice: invoice, walletAccount: cashWallet)
+                        importingInvoiceTarget = InvoiceImportDraft(invoice: invoice, walletAccount: activeCashWallets.first)
                     } label: {
                         Text("入現金")
                             .font(.caption.weight(.semibold))

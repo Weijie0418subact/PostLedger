@@ -14,7 +14,8 @@ final class AppContainer {
             CategoryItem.self,
             TransactionRecord.self,
             InvoiceRecord.self,
-            TransitCard.self
+            TransitCard.self,
+            SubscriptionRule.self
         ])
         let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: false)
         do {
@@ -32,7 +33,8 @@ final class AppContainer {
             CategoryItem.self,
             TransactionRecord.self,
             InvoiceRecord.self,
-            TransitCard.self
+            TransitCard.self,
+            SubscriptionRule.self
         ])
         let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
         let container = try ModelContainer(for: schema, configurations: [configuration])
@@ -52,8 +54,9 @@ final class AppContainer {
         // 1. Wallet seeding & v1 lossless migration:
         // - Fresh install: create ONLY Cash wallet; Bank starts empty until user adds one in Settings.
         // - Existing v1 install: preserve existing Post Office bank wallet & initialBalance automatically!
-        var cashWallet = existingWallets.first(where: { $0.walletType == .cash })
-        if cashWallet == nil {
+        let cashWallets = existingWallets.filter { $0.walletType == .cash }
+        var primaryCash = cashWallets.first
+        if primaryCash == nil {
             let created = WalletAccount(
                 walletType: .cash,
                 name: WalletType.cash.displayName,
@@ -62,7 +65,16 @@ final class AppContainer {
                 sortOrder: 0
             )
             context.insert(created)
-            cashWallet = created
+            primaryCash = created
+        } else {
+            for (idx, cw) in cashWallets.enumerated() {
+                if cw.isVisibleOnDashboard == nil {
+                    cw.isVisibleOnDashboard = true
+                }
+                if cw.sortOrder == nil {
+                    cw.sortOrder = idx
+                }
+            }
         }
 
         let bankWallets = existingWallets.filter { $0.walletType == .bank }
@@ -85,9 +97,9 @@ final class AppContainer {
         let existingTransactions = (try? context.fetch(FetchDescriptor<TransactionRecord>())) ?? []
         let primaryBank = bankWallets.first(where: { $0.isShortcutTarget == true }) ?? bankWallets.first
         for tx in existingTransactions where tx.walletAccountID == nil && !tx.isExcludedFromIncomeExpense {
-            if tx.walletType == .cash, let cashWallet {
-                tx.walletAccountID = cashWallet.id
-                tx.walletNameSnapshot = cashWallet.name
+            if tx.walletType == .cash, let primaryCash {
+                tx.walletAccountID = primaryCash.id
+                tx.walletNameSnapshot = primaryCash.name
             } else if tx.walletType == .bank, let primaryBank {
                 tx.walletAccountID = primaryBank.id
                 tx.walletNameSnapshot = primaryBank.name

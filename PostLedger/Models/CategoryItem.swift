@@ -43,3 +43,37 @@ final class CategoryItem {
         self.isArchived = isArchived
     }
 }
+
+/// Monthly recurring subscription rule used to auto-tag matching bank shortcut deductions
+/// (e.g. Disney+ NT$ 260 on the 16th of every month).
+@Model
+final class SubscriptionRule {
+    @Attribute(.unique) var id: UUID
+    var name: String
+    var amount: Double
+    var billingDay: Int
+    var categoryName: String
+    var note: String
+    var isEnabled: Bool
+    var createdAt: Date
+
+    init(
+        id: UUID = UUID(),
+        name: String,
+        amount: Double,
+        billingDay: Int,
+        categoryName: String = "娛樂／訂閱",
+        note: String = "",
+        isEnabled: Bool = true,
+        createdAt: Date = .now
+    ) {
+        self.id = id
+        self.name = name
+        self.amount = abs(amount)
+        self.billingDay = min(max(billingDay, 1), 31)
+        self.categoryName = categoryName
+        self.note = note
+        self.isEnabled = isEnabled
+        self.createdAt = createdAt
+    }
+}

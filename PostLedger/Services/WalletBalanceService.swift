@@ -66,6 +66,13 @@ enum WalletBalanceService {
         return banks.first(where: { $0.receivesPostShortcut })?.id ?? banks.first?.id
     }
 
+    static func primaryCashID(in wallets: [WalletAccount]) -> UUID? {
+        let cashWallets = wallets
+            .filter { $0.walletType == .cash }
+            .sorted { ($0.orderIndex, $0.createdAt) < ($1.orderIndex, $1.createdAt) }
+        return cashWallets.first?.id
+    }
+
     static func matches(
         transaction: TransactionRecord,
         wallet: WalletAccount,
@@ -76,7 +83,11 @@ enum WalletBalanceService {
         }
         // Legacy v1 fallback when walletAccountID has not been backfilled
         if wallet.walletType == .cash {
-            return transaction.walletType == .cash
+            if allWallets.isEmpty {
+                return transaction.walletType == .cash
+            }
+            let primaryID = primaryCashID(in: allWallets)
+            return transaction.walletType == .cash && wallet.id == primaryID
         }
         if allWallets.isEmpty {
             return transaction.walletType == .bank
@@ -144,8 +155,8 @@ enum WalletBalanceService {
             partial + balance(for: wallet, transactions: transactions, allWallets: wallets)
         }
 
-        let cashWallets = wallets.filter { $0.walletType == .cash }
-        let cashTotal = cashWallets.reduce(0.0) { partial, wallet in
+        let visibleCashWallets = wallets.filter { $0.walletType == .cash && $0.showsOnDashboard }
+        let cashTotal = visibleCashWallets.reduce(0.0) { partial, wallet in
             partial + balance(for: wallet, transactions: transactions, allWallets: wallets)
         }
 
@@ -494,5 +505,23 @@ enum WalletBalanceService {
             calendar: calendar
         )
         .filter { railAndBusTicketNames.contains($0.categoryName) }
+    }
+
+    // MARK: - Meal Time Auto-Suggestion (v2.0.1)
+
+    /// Pre-selects Breakfast / Lunch / Dinner based on time of day when starting a new expense.
+    /// - 04:00–10:59 -> 早餐費
+    /// - 11:00–15:59 -> 午餐費
+    /// - 16:00–03:59 -> 晚餐費
+    static func suggestedMealCategory(for date: Date = .now, calendar: Calendar = .current) -> String {
+        let hour = calendar.component(.hour, from: date)
+        switch hour {
+        case 4..<11:
+            return "早餐費"
+        case 11..<16:
+            return "午餐費"
+        default:
+            return "晚餐費"
+        }
     }
 }

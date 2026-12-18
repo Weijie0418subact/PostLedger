@@ -87,6 +87,8 @@ struct PostLedgerApp: App {
             ) {
                 if outcome.wasDuplicate {
                     urlFeedbackMessage = "已忽略重複的銀行通知。"
+                } else if let subName = outcome.matchedSubscriptionName {
+                    urlFeedbackMessage = "已自動帶入「\(subName) 訂閱費」（待確認）至「\(outcome.record.displayWalletBadge)」：\(CurrencyFormatter.format(outcome.record.amount))（\(outcome.record.categoryName)）"
                 } else {
                     urlFeedbackMessage = "已自動入帳至「\(outcome.record.displayWalletBadge)」：\(outcome.record.kind.displayName) \(CurrencyFormatter.format(outcome.record.amount))（\(outcome.record.categoryName)）"
                 }

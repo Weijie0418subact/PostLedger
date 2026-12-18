@@ -225,4 +225,43 @@ final class WalletBalanceAndQuarterTests: XCTestCase {
         let plainOnly = TransitCard(name: "悠遊卡", balance: 50)
         XCTAssertEqual(plainOnly.displayTitle, "悠遊卡")
     }
+
+    func testSuggestedMealCategoryByTimeOfDay() {
+        func dateAt(hour: Int, minute: Int = 0) -> Date {
+            var comps = DateComponents()
+            comps.year = 2026
+            comps.month = 12
+            comps.day = 18
+            comps.hour = hour
+            comps.minute = minute
+            return Calendar.current.date(from: comps)!
+        }
+
+        XCTAssertEqual(WalletBalanceService.suggestedMealCategory(for: dateAt(hour: 7, minute: 30)), "早餐費")
+        XCTAssertEqual(WalletBalanceService.suggestedMealCategory(for: dateAt(hour: 10, minute: 59)), "早餐費")
+        XCTAssertEqual(WalletBalanceService.suggestedMealCategory(for: dateAt(hour: 12, minute: 0)), "午餐費")
+        XCTAssertEqual(WalletBalanceService.suggestedMealCategory(for: dateAt(hour: 15, minute: 30)), "午餐費")
+        XCTAssertEqual(WalletBalanceService.suggestedMealCategory(for: dateAt(hour: 18, minute: 45)), "晚餐費")
+        XCTAssertEqual(WalletBalanceService.suggestedMealCategory(for: dateAt(hour: 1, minute: 15)), "晚餐費")
+    }
+
+    func testMultiCashWalletsAndLegacyCompatibility() {
+        let billsPouch = WalletAccount(walletType: .cash, name: "鈔票袋", initialBalance: 2000, isVisibleOnDashboard: true, sortOrder: 0)
+        let coinsPouch = WalletAccount(walletType: .cash, name: "零錢袋", initialBalance: 350, isVisibleOnDashboard: true, sortOrder: 1)
+        let hiddenPouch = WalletAccount(walletType: .cash, name: "隱藏備用金", initialBalance: 5000, isVisibleOnDashboard: false, sortOrder: 2)
+        let wallets = [billsPouch, coinsPouch, hiddenPouch]
+
+        let records: [TransactionRecord] = [
+            // Legacy cash transaction without walletAccountID -> falls back ONLY to primary cash wallet (鈔票袋)
+            TransactionRecord(walletType: .cash, kind: .expense, amount: 100, categoryName: "早餐費"),
+            TransactionRecord(walletType: .cash, kind: .expense, amount: 50, categoryName: "飲料費", walletAccountID: coinsPouch.id, walletNameSnapshot: coinsPouch.name)
+        ]
+
+        XCTAssertEqual(WalletBalanceService.balance(for: billsPouch, transactions: records, allWallets: wallets), 1900, accuracy: 0.001)
+        XCTAssertEqual(WalletBalanceService.balance(for: coinsPouch, transactions: records, allWallets: wallets), 300, accuracy: 0.001)
+
+        let assets = WalletBalanceService.totalAssets(wallets: wallets, transitCards: [], transactions: records)
+        XCTAssertEqual(assets.cashTotal, 2200, accuracy: 0.001)
+        XCTAssertEqual(assets.total, 2200, accuracy: 0.001)
+    }
 }
