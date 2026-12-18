@@ -2,7 +2,7 @@ import Foundation
 import Observation
 @preconcurrency import UserNotifications
 
-/// Manages the daily 21:00 (9:00 PM) local notification reminder to record today's spending.
+/// Manages the daily local notification reminder to record daily spending and review carrier invoices.
 @MainActor
 @Observable
 final class ReminderManager {
@@ -16,6 +16,8 @@ final class ReminderManager {
         static let testNotificationID = "postledger.daily.test.reminder"
     }
 
+    private(set) var isBatchUpdating = false
+
     var isEnabled: Bool {
         didSet {
             UserDefaults.standard.set(isEnabled, forKey: Keys.enabled)
@@ -24,12 +26,16 @@ final class ReminderManager {
 
     var hour: Int {
         didSet {
+            let clamped = min(max(hour, 0), 23)
+            if hour != clamped { hour = clamped; return }
             UserDefaults.standard.set(hour, forKey: Keys.hour)
         }
     }
 
     var minute: Int {
         didSet {
+            let clamped = min(max(minute, 0), 59)
+            if minute != clamped { minute = clamped; return }
             UserDefaults.standard.set(minute, forKey: Keys.minute)
         }
     }
@@ -67,8 +73,21 @@ final class ReminderManager {
             defaults.set(0, forKey: Keys.minute)
         }
         self.isEnabled = defaults.bool(forKey: Keys.enabled)
-        self.hour = defaults.integer(forKey: Keys.hour)
-        self.minute = defaults.integer(forKey: Keys.minute)
+        self.hour = min(max(defaults.integer(forKey: Keys.hour), 0), 23)
+        self.minute = min(max(defaults.integer(forKey: Keys.minute), 0), 59)
+    }
+
+    func applyRestoredPreferences(isEnabled: Bool, hour: Int, minute: Int) async {
+        isBatchUpdating = true
+        self.isEnabled = isEnabled
+        self.hour = min(max(hour, 0), 23)
+        self.minute = min(max(minute, 0), 59)
+        isBatchUpdating = false
+        if isEnabled {
+            await scheduleDailyReminder()
+        } else {
+            cancelDailyReminder()
+        }
     }
 
     func refreshAuthorizationStatus() async {
@@ -88,21 +107,24 @@ final class ReminderManager {
             if granted {
                 await scheduleDailyReminder()
             }
-        } else if authorizationStatus == .authorized || authorizationStatus == .provisional {
+        } else if authorizationStatus == .authorized || authorizationStatus == .provisional || authorizationStatus == .ephemeral {
             await scheduleDailyReminder()
         }
     }
 
     func requestAndSyncSchedule() async {
+        guard !isBatchUpdating else { return }
         if isEnabled {
             let granted = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])) ?? false
             await refreshAuthorizationStatus()
-            if granted {
+            if granted || authorizationStatus == .authorized || authorizationStatus == .provisional {
                 await scheduleDailyReminder()
                 lastStatusMessage = "已設定每日 \(formattedTime) 提醒記帳。"
             } else {
+                isBatchUpdating = true
                 isEnabled = false
-                lastStatusMessage = "未取得系統通知權限，請至 iPhone 設定開啟通知。"
+                isBatchUpdating = false
+                lastStatusMessage = "未取得系統通知權限，請至 iPhone「設定 → 通知」開啟郵袋記帳通知。"
             }
         } else {
             cancelDailyReminder()
@@ -111,21 +133,30 @@ final class ReminderManager {
     }
 
     func resetToDefault9PM() async {
+        isBatchUpdating = true
         isEnabled = true
         hour = 21
         minute = 0
+        isBatchUpdating = false
         await requestAndSyncSchedule()
     }
 
     func scheduleDailyReminder() async {
+        guard !isBatchUpdating else { return }
         let center = UNUserNotificationCenter.current()
         center.removePendingNotificationRequests(withIdentifiers: [Keys.notificationID])
 
         guard isEnabled else { return }
 
+        await refreshAuthorizationStatus()
+        if authorizationStatus == .denied {
+            lastStatusMessage = "系統通知權限已關閉，請先至 iPhone「設定 → 通知」允許通知。"
+            return
+        }
+
         let content = UNMutableNotificationContent()
-        content.title = "郵袋記帳・晚間提醒"
-        content.body = "晚上 9 點了！記得輸入今天的現金與銀行消費，並檢查待確認的載具發票喔。"
+        content.title = "郵袋記帳・每日記帳提醒"
+        content.body = "現在是 \(formattedTime)，記得記錄今天的現金與銀行收支，並核對待確認的載具發票喔。"
         content.sound = .default
 
         var dateComponents = DateComponents()
@@ -149,8 +180,8 @@ final class ReminderManager {
     func sendTestNotification() async {
         let granted = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])) ?? false
         await refreshAuthorizationStatus()
-        guard granted else {
-            lastStatusMessage = "請先允許通知權限再測試。"
+        guard granted || authorizationStatus == .authorized || authorizationStatus == .provisional else {
+            lastStatusMessage = "請先至系統設定允許通知權限再測試。"
             return
         }
 

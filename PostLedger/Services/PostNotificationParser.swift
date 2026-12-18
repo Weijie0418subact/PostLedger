@@ -31,7 +31,7 @@ struct PostNotificationParser: Sendable {
 
     private static let incomeKeywords: [String] = [
         "轉入", "存入", "入帳", "匯入", "薪資", "薪水", "薪轉", "獎金",
-        "利息", "退款", "退費", "退刷", "刷退", "撥入", "發放", "收款", "入款",
+        "利息", "配息", "股息", "退款", "退費", "退刷", "刷退", "撥入", "發放", "收款", "入款",
         "跨轉入", "回饋金", "現金回饋"
     ]
 
@@ -53,15 +53,15 @@ struct PostNotificationParser: Sendable {
         let combined = [cleanTitle, cleanBody].filter { !$0.isEmpty }.joined(separator: " ")
         guard !combined.isEmpty else { return nil }
 
-        guard let amount = extractAmount(from: combined), amount > 0 else {
+        guard let amount = extractAmount(from: combined), amount.isFinite, amount > 0 else {
             return nil
         }
 
-        let bank = detectBank(from: combined, preferred: preferredBank)
+        let bank = detectBank(title: cleanTitle, body: cleanBody, preferred: preferredBank)
         let kind = inferKind(from: combined)
         let parsedDate = extractDate(from: combined, referenceDate: receivedAt) ?? receivedAt
         let accountTail = extractAccountTail(from: combined)
-        let merchant = extractMerchant(from: combined, kind: kind, bank: bank)
+        let merchant = extractMerchant(from: cleanBody.isEmpty ? combined : cleanBody, kind: kind, bank: bank)
         let suggestion = inferCategory(from: combined, kind: kind)
 
         return ParsedPostNotification(
@@ -79,6 +79,24 @@ struct PostNotificationParser: Sendable {
     }
 
     static func detectBank(
+        title: String?,
+        body: String,
+        preferred: SupportedShortcutBank = .auto
+    ) -> SupportedShortcutBank {
+        if preferred != .auto {
+            return preferred
+        }
+        let cleanTitle = (title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanTitle.isEmpty {
+            let fromTitle = detectBank(from: cleanTitle, preferred: .auto)
+            if fromTitle != .auto {
+                return fromTitle
+            }
+        }
+        return detectBank(from: body, preferred: .auto)
+    }
+
+    static func detectBank(
         from text: String,
         preferred: SupportedShortcutBank = .auto
     ) -> SupportedShortcutBank {
@@ -87,26 +105,48 @@ struct PostNotificationParser: Sendable {
         }
         let lower = text.lowercased()
 
-        let ctbcMarkers = ["中國信託", "中信銀", "中信卡", "中信行動", "中信", "ctbc", "home bank", "homebank"]
-        if ctbcMarkers.contains(where: { lower.contains($0.lowercased()) }) {
+        // Pass 1: Explicit, unambiguous bank / app names
+        let explicitPostMarkers = ["行動郵局", "中華郵政", "存簿儲金", "局帳號", "郵局帳戶"]
+        if explicitPostMarkers.contains(where: { lower.contains($0) }) {
+            return .postOffice
+        }
+
+        let explicitCtbcMarkers = ["中國信託", "中信銀", "中信卡", "中信行動", "ctbc", "home bank", "homebank"]
+        if explicitCtbcMarkers.contains(where: { lower.contains($0) }) {
             return .ctbc
         }
 
-        let sinopacMarkers = ["永豐銀行", "永豐銀", "永豐行動", "永豐信用卡", "永豐卡", "永豐", "sinopac", "dawho", "大戶", "大咖", "幣倍卡", "sport卡"]
-        if sinopacMarkers.contains(where: { lower.contains($0.lowercased()) }) {
+        let explicitSinopacMarkers = ["永豐銀行", "永豐銀", "永豐行動", "永豐信用卡", "永豐卡", "sinopac", "dawho", "大咖", "幣倍卡", "sport卡"]
+        if explicitSinopacMarkers.contains(where: { lower.contains($0) }) {
             return .sinopac
         }
 
-        let postMarkers = ["行動郵局", "中華郵政", "郵局", "郵政", "存簿儲金", "局帳號"]
-        if postMarkers.contains(where: { lower.contains($0.lowercased()) }) {
+        // Pass 2: Short keywords guarded against common Taiwanese merchant false positives (e.g. 大戶屋, 中信園區, 永豐餘)
+        if lower.contains("郵局") || lower.contains("郵政") {
             return .postOffice
+        }
+
+        let sanitizedForCtbc = lower
+            .replacingOccurrences(of: "中信兄弟", with: "")
+            .replacingOccurrences(of: "中信園區", with: "")
+            .replacingOccurrences(of: "中信金融園區", with: "")
+        if sanitizedForCtbc.contains("中信") {
+            return .ctbc
+        }
+
+        let sanitizedForSinopac = lower
+            .replacingOccurrences(of: "大戶屋", with: "")
+            .replacingOccurrences(of: "永豐餘", with: "")
+            .replacingOccurrences(of: "永豐棧", with: "")
+        if sanitizedForSinopac.contains("永豐") || sanitizedForSinopac.contains("大戶") {
+            return .sinopac
         }
 
         return .auto
     }
 
     /// Parses and inserts a Bank wallet transaction, automatically routing to Post Office / CTBC / SinoPac
-    /// and avoiding duplicate imports within 120 seconds.
+    /// and avoiding duplicate push deliveries within 120 seconds.
     @MainActor
     static func importNotification(
         title: String?,
@@ -131,9 +171,12 @@ struct PostNotificationParser: Sendable {
             },
             sortBy: [SortDescriptor(\.date, order: .reverse)]
         )
-        if let existing = try? context.fetch(descriptor).first,
-           abs(existing.date.timeIntervalSince(parsed.date)) <= 120 {
-            return PostImportOutcome(record: existing, wasDuplicate: true, matchedSubscriptionName: nil)
+        if let existing = try? context.fetch(descriptor).first {
+            let referenceAnchor = existing.createdAt ?? existing.date
+            let compareTarget = existing.createdAt != nil ? receivedAt : parsed.date
+            if abs(referenceAnchor.timeIntervalSince(compareTarget)) <= 120 {
+                return PostImportOutcome(record: existing, wasDuplicate: true, matchedSubscriptionName: nil)
+            }
         }
 
         // Resolve target Bank account matching detected bank (Post Office / CTBC / SinoPac).
@@ -148,10 +191,14 @@ struct PostNotificationParser: Sendable {
         ))) ?? []
         let matchedSub = matchSubscription(for: parsed, rules: subscriptions)
 
-        // Match against user's current CategoryItem list so custom icons/transport flags are respected.
-        let categories = (try? context.fetch(FetchDescriptor<CategoryItem>())) ?? []
+        // Match against user's current CategoryItem list respecting income/expense direction.
+        let wantIncome = (parsed.kind == .income)
+        let categories = (try? context.fetch(FetchDescriptor<CategoryItem>(
+            sortBy: [SortDescriptor(\.sortOrder)]
+        ))) ?? []
         let desiredCategoryName = matchedSub?.categoryName ?? parsed.suggestedCategory
-        let matchedCat = categories.first(where: { $0.name == desiredCategoryName })
+        let matchedCat = categories.first(where: { $0.name == desiredCategoryName && $0.isIncome == wantIncome })
+            ?? categories.first(where: { $0.name == desiredCategoryName })
 
         let bankPrefix = parsed.detectedBank == .auto ? targetBank.name : parsed.detectedBank.shortName
         let baseNoteText: String
@@ -176,7 +223,7 @@ struct PostNotificationParser: Sendable {
             finalMerchant = parsed.merchant
             finalNote = baseNoteText
             finalIcon = matchedCat?.icon ?? parsed.suggestedIcon
-            finalIsTransport = matchedCat?.isTransport ?? parsed.isTransport
+            finalIsTransport = !wantIncome && (matchedCat?.isTransport ?? parsed.isTransport)
         }
 
         let record = TransactionRecord(
@@ -193,7 +240,8 @@ struct PostNotificationParser: Sendable {
             rawNotificationText: parsed.rawText,
             needsReview: true,
             walletAccountID: targetBank.id,
-            walletNameSnapshot: targetBank.name
+            walletNameSnapshot: targetBank.name,
+            createdAt: receivedAt
         )
         context.insert(record)
         try? context.save()
@@ -234,7 +282,9 @@ struct PostNotificationParser: Sendable {
         in wallets: [WalletAccount],
         context: ModelContext
     ) -> WalletAccount {
-        let bankWallets = wallets.filter { $0.walletType == .bank }
+        let bankWallets = wallets
+            .filter { $0.walletType == .bank }
+            .sorted { ($0.orderIndex, $0.createdAt) < ($1.orderIndex, $1.createdAt) }
 
         func findMatching(keywords: [String]) -> WalletAccount? {
             let matchesName: (WalletAccount) -> Bool = { wallet in
@@ -248,9 +298,6 @@ struct PostNotificationParser: Sendable {
         switch detectedBank {
         case .ctbc, .sinopac:
             if let matched = findMatching(keywords: detectedBank.walletNameKeywords) {
-                if !matched.showsOnDashboard {
-                    matched.isVisibleOnDashboard = true
-                }
                 return matched
             }
             let nextOrder = (bankWallets.map(\.orderIndex).max() ?? -1) + 1
@@ -267,17 +314,11 @@ struct PostNotificationParser: Sendable {
 
         case .postOffice:
             if let matched = findMatching(keywords: detectedBank.walletNameKeywords) {
-                if !matched.showsOnDashboard {
-                    matched.isVisibleOnDashboard = true
-                }
                 return matched
             }
             if let preferred = bankWallets.first(where: { $0.showsOnDashboard && $0.receivesPostShortcut })
                 ?? bankWallets.first(where: { $0.showsOnDashboard })
                 ?? bankWallets.first {
-                if !preferred.showsOnDashboard {
-                    preferred.isVisibleOnDashboard = true
-                }
                 return preferred
             }
             let created = WalletAccount(
@@ -295,9 +336,6 @@ struct PostNotificationParser: Sendable {
             if let preferred = bankWallets.first(where: { $0.showsOnDashboard && $0.receivesPostShortcut })
                 ?? bankWallets.first(where: { $0.showsOnDashboard })
                 ?? bankWallets.first {
-                if !preferred.showsOnDashboard {
-                    preferred.isVisibleOnDashboard = true
-                }
                 return preferred
             }
             let created = WalletAccount(
@@ -316,20 +354,18 @@ struct PostNotificationParser: Sendable {
     // MARK: - Field Extractors
 
     static func extractAmount(from text: String) -> Double? {
-        // Strip balance clauses & zero-fee clauses first so CTBC/SinoPac notifications like
-        // "轉出TWD 1,500元，手續費0元，帳戶餘額TWD 25,000元" never capture the balance instead of the transaction amount.
+        // Strip balance clauses, zero-fee clauses, and explicit foreign-currency clauses so notifications
+        // never capture remaining account balances or USD/JPY amounts as TWD transaction amounts.
         let sanitized = strippingBalancesAndZeroFee(from: text)
-        if let value = matchAmountPatterns(in: sanitized) {
-            return value
-        }
-        return matchAmountPatterns(in: text)
+        return matchAmountPatterns(in: sanitized)
     }
 
     private static func strippingBalancesAndZeroFee(from text: String) -> String {
         var result = text
         let stripPatterns = [
-            #"(?:目前|帳戶|可用|活儲|活存|儲金|最新)?餘額(?:為)?[：:\s]*(?:新[臺台]幣|TWD|NTD|NT\$|TW\$|\$)?\s*[+-]?\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?\s*元?"#,
-            #"手續費[：:\s]*(?:新[臺台]幣|TWD|NTD|NT\$|TW\$|\$)?\s*0(?:\.00?)?\s*元?"#
+            #"(?:目前|帳戶|可用|活儲|活存|儲金|最新)?餘額(?:為)?[：:\s]*(?:新[臺台]幣|TWD|NTD|NT\$|TW\$|(?<![A-Za-z])\$)?\s*[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?\s*元?"#,
+            #"手續費[：:\s]*(?:新[臺台]幣|TWD|NTD|NT\$|TW\$|(?<![A-Za-z])\$)?\s*0(?:\.00?)?\s*元?"#,
+            #"(?:USD|US\$|JPY|JP¥|EUR|HKD|HK\$|GBP|AUD|AU\$|CAD|CA\$|SGD|SG\$|KRW|CNY|RMB)\s*[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?"#
         ]
         for pattern in stripPatterns {
             if let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) {
@@ -341,10 +377,16 @@ struct PostNotificationParser: Sendable {
     }
 
     private static func matchAmountPatterns(in text: String) -> Double? {
+        let numberToken = #"([+-]?\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|[+-]?\d+(?:\.\d{1,2})?)"#
         let patterns: [String] = [
-            #"(?:新[臺台]幣|TWD|NTD|NT\$|TW\$|\$)\s*([+-]?\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?|[+-]?\d+(?:\.\d{1,2})?)(?![/:\-年])\s*元?"#,
-            #"(?:金額|消費|刷卡消費|刷卡|轉入|存入|入帳|匯入|轉出|扣款|提款|提領|付款|支付|匯出)(?:為)?[：:\s]*([+-]?\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?|[+-]?\d+(?:\.\d{1,2})?)(?![/:\-年])\s*元?"#,
-            #"([+-]?\d{1,3}(?:,\d{3})+|\d+)\s*元"#
+            // 1. Explicit TWD currency marker (excluding US$, HK$, etc.)
+            #"(?:新[臺台]幣|TWD|NTD|NT\$|TW\$|(?<![A-Za-z])\$)\s*"# + numberToken + #"(?![/:\-年])\s*元?"#,
+            // 2. Explicit "金額" field label
+            #"(?:交易|消費|扣款|刷卡|轉帳|提款|入帳)?金額(?:為)?[：:\s]*"# + numberToken + #"(?![/:\-年月號%折])"#,
+            // 3. Number explicitly followed by "元" (handles "消費：50嵐 65元" -> 65)
+            numberToken + #"\s*元"#,
+            // 4. Fallback action verb followed by standalone number (not attached to brand characters like 50嵐 / 85度C / 7-11)
+            #"(?:刷卡消費|消費|刷卡|轉入|存入|入帳|匯入|轉出|扣款|提款|提領|付款|支付|匯出)(?:為)?[：:\s]*"# + numberToken + #"(?![\d/:\-年月號%折A-Za-z\u4E00-\u9FFF])"#
         ]
 
         for pattern in patterns {
@@ -353,7 +395,7 @@ struct PostNotificationParser: Sendable {
                     .replacingOccurrences(of: ",", with: "")
                     .replacingOccurrences(of: "+", with: "")
                     .replacingOccurrences(of: "-", with: "")
-                if let value = Double(normalized), value > 0 {
+                if let value = Double(normalized), value.isFinite, value > 0 {
                     return value
                 }
             }
@@ -372,6 +414,7 @@ struct PostNotificationParser: Sendable {
         // Ignore generic "手續費0元" / "免手續費" when deciding expense vs income.
         let cleanedForKind = strippingBalancesAndZeroFee(from: text)
             .replacingOccurrences(of: "免手續費", with: "")
+            .replacingOccurrences(of: "無手續費", with: "")
         let cleanedLower = cleanedForKind.lowercased()
 
         let hasIncome = incomeKeywords.contains { cleanedLower.contains($0.lowercased()) }
@@ -421,14 +464,20 @@ struct PostNotificationParser: Sendable {
         }
 
         // CTBC & SinoPac often emit "MM/dd HH:mm" without year (e.g., "12/15 09:30").
+        // Handle New Year rollover (e.g. "12/31 23:59" delivered on "01/01 00:01") by rolling back 1 year.
         if let shortCaptured = firstCapture(pattern: #"(?<!\d[/\-])(\d{1,2}/\d{1,2}\s+\d{1,2}:\d{2})"#, in: text) {
-            let year = Calendar.current.component(.year, from: referenceDate)
+            let cal = Calendar.current
+            let refYear = cal.component(.year, from: referenceDate)
             let formatter = DateFormatter()
             formatter.locale = Locale(identifier: "en_US_POSIX")
             formatter.timeZone = .current
             formatter.dateFormat = "yyyy/MM/dd HH:mm"
-            if let date = formatter.date(from: "\(year)/\(shortCaptured)") {
-                return date
+            if let candidate = formatter.date(from: "\(refYear)/\(shortCaptured)") {
+                if candidate.timeIntervalSince(referenceDate) > 86400 * 7,
+                   let previousYearDate = formatter.date(from: "\(refYear - 1)/\(shortCaptured)") {
+                    return previousYearDate
+                }
+                return candidate
             }
         }
 
@@ -473,8 +522,8 @@ struct PostNotificationParser: Sendable {
             "台灣電力", "台電", "中華電信", "台灣大哥大", "遠傳",
             "7-ELEVEN", "7-11", "全家", "萊爾富", "OK超商",
             "全聯福利中心", "全聯", "家樂福", "好市多", "Costco", "寶雅", "屈臣氏", "康是美",
-            "50嵐", "迷客夏", "清心福全", "麻古", "星巴克", "可不可", "得正", "路易莎",
-            "麥當勞", "肯德基", "摩斯漢堡", "Uber Eats", "foodpanda",
+            "50嵐", "85度C", "迷客夏", "清心福全", "麻古", "星巴克", "可不可", "得正", "路易莎",
+            "大戶屋", "麥當勞", "肯德基", "摩斯漢堡", "Uber Eats", "foodpanda",
             "Uber", "55688", "台灣Pay", "LINE Pay", "Apple Pay", "街口支付", "蝦皮", "momo", "PChome"
         ]
         for item in knownMerchants where text.localizedCaseInsensitiveContains(item) {
@@ -496,16 +545,25 @@ struct PostNotificationParser: Sendable {
         kind: TransactionKind
     ) -> (name: String, icon: String, isTransport: Bool) {
         if kind == .income {
-            if text.contains("薪") { return ("薪資／獎金", "banknote.fill", false) }
-            if text.contains("息") { return ("利息／投資", "chart.line.uptrend.xyaxis", false) }
-            if text.contains("退") { return ("退款／退費", "arrow.uturn.backward.circle.fill", false) }
-            if text.contains("中獎") { return ("發票中獎", "sparkles", false) }
+            if ["薪資", "薪水", "薪轉", "獎金", "年終"].contains(where: text.contains) || text.contains("薪") {
+                return ("薪資／獎金", "banknote.fill", false)
+            }
+            if ["利息", "配息", "股息", "孳息", "投資收益"].contains(where: text.contains) {
+                return ("利息／投資", "chart.line.uptrend.xyaxis", false)
+            }
+            if ["退刷", "退款", "退費", "刷退", "退稅"].contains(where: text.contains) {
+                return ("退款／退費", "arrow.uturn.backward.circle.fill", false)
+            }
+            if text.contains("中獎") {
+                return ("發票中獎", "sparkles", false)
+            }
             return ("其他項目", "plus.circle.fill", false)
         }
 
-        // Remove "手續費0元" / "免手續費" before matching fee category so zero-fee transfers aren't misclassified.
+        // Remove "手續費0元" / "免手續費" before matching fee category so zero-fee interbank transfers aren't misclassified.
         let cleaned = strippingBalancesAndZeroFee(from: text)
             .replacingOccurrences(of: "免手續費", with: "")
+            .replacingOccurrences(of: "無手續費", with: "")
 
         let rules: [(keywords: [String], name: String, icon: String, isTransport: Bool)] = [
             (["中油", "台塑", "全國加油", "加油", "油費", "山隆"], "油費", "fuelpump.fill", true),
@@ -515,16 +573,17 @@ struct PostNotificationParser: Sendable {
             (["輕軌", "淡海輕軌", "安坑輕軌", "高雄輕軌"], "輕軌", "tram.fill", true),
             (["公車", "客運", "統聯", "國光", "和欣", "葛瑪蘭", "悠遊卡", "一卡通", "車票"], "公車／客運", "bus.fill", true),
             (["停車", "eTag", "遠通", "過路費"], "停車／過路費", "parkingsign.circle.fill", true),
+            (["Uber Eats", "foodpanda"], "晚餐費", "moon.stars.fill", false),
             (["Uber", "55688", "GoShare", "iRent", "WeMo", "計程車", "yoxi"], "計程車／共享運具", "car.fill", true),
             (["台電", "電力", "電費"], "電費", "bolt.fill", false),
             (["水費", "自來水", "瓦斯", "天然氣"], "水費／瓦斯費", "drop.fill", false),
             (["中華電信", "台灣大哥大", "遠傳", "電信", "網路"], "電信／網路費", "wifi", false),
-            (["50嵐", "迷客夏", "清心", "麻古", "星巴克", "可不可", "得正", "手搖", "路易莎", "茶湯會", "龜記", "CoCo"], "飲料費", "cup.and.saucer.fill", false),
+            (["50嵐", "85度C", "迷客夏", "清心", "麻古", "星巴克", "可不可", "得正", "手搖", "路易莎", "茶湯會", "龜記", "CoCo"], "飲料費", "cup.and.saucer.fill", false),
             (["早餐", "美而美", "拉亞", "麥味登", "永和豆漿"], "早餐費", "sunrise.fill", false),
-            (["便當", "午餐", "自助餐"], "午餐費", "sun.max.fill", false),
+            (["便當", "午餐", "自助餐", "大戶屋"], "午餐費", "sun.max.fill", false),
             (["晚餐", "宵夜"], "晚餐費", "moon.stars.fill", false),
             (["全聯", "家樂福", "好市多", "Costco", "寶雅", "屈臣氏", "康是美"], "日用品", "cart.fill", false),
-            (["手續費", "跨行", "稅"], "手續費／稅金", "doc.plaintext.fill", false)
+            (["手續費", "帳管費", "年費", "牌照稅", "燃料稅", "所得稅", "房屋稅", "地價稅", "綜所稅", "營業稅", "繳稅", "稅款"], "手續費／稅金", "doc.plaintext.fill", false)
         ]
 
         for rule in rules {

@@ -6,10 +6,14 @@ import SwiftData
 final class AppContainer {
     static let shared = AppContainer()
 
-    let modelContainer: ModelContainer
+    private static let legacyTransferMigrationKey = "postledger.migration.v3.legacyTransfersCompleted"
 
-    private init() {
-        let schema = Schema([
+    let modelContainer: ModelContainer
+    private var hasSeededDefaults = false
+    private(set) var storeRecoveryNotice: String?
+
+    private static var appSchema: Schema {
+        Schema([
             WalletAccount.self,
             CategoryItem.self,
             TransactionRecord.self,
@@ -17,36 +21,63 @@ final class AppContainer {
             TransitCard.self,
             SubscriptionRule.self
         ])
-        let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: false)
+    }
+
+    private init() {
+        let schema = Self.appSchema
+        let diskConfig = ModelConfiguration(schema: schema, isStoredInMemoryOnly: false)
         do {
-            self.modelContainer = try ModelContainer(for: schema, configurations: [configuration])
+            self.modelContainer = try ModelContainer(for: schema, configurations: [diskConfig])
         } catch {
-            fatalError("Failed to initialize SwiftData ModelContainer: \(error.localizedDescription)")
+            // Preserve existing SQLite store files into a timestamped recovery directory instead of crashing on launch.
+            Self.archiveBrokenStoreFilesIfPresent()
+            if let recovered = try? ModelContainer(for: schema, configurations: [diskConfig]) {
+                self.modelContainer = recovered
+                self.storeRecoveryNotice = "偵測到本機資料庫結構異常，已自動封存舊檔並重建資料庫，您可前往「設定 → 備份與還原」匯入備份。"
+            } else {
+                let fallbackMemory = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+                // In-memory container with valid schema is guaranteed to initialize unless system is out of memory.
+                self.modelContainer = try! ModelContainer(for: schema, configurations: [fallbackMemory])
+                self.storeRecoveryNotice = "無法掛載磁碟資料庫，目前已切換至暫存安全模式，請檢查裝置可用儲存空間。"
+            }
         }
         seedDefaultsIfNeeded(context: modelContainer.mainContext)
     }
 
+    private static func archiveBrokenStoreFilesIfPresent() {
+        let fm = FileManager.default
+        guard let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first,
+              let items = try? fm.contentsOfDirectory(at: appSupport, includingPropertiesForKeys: nil) else {
+            return
+        }
+        let storeFiles = items.filter { $0.lastPathComponent.hasPrefix("default.store") }
+        guard !storeFiles.isEmpty else { return }
+
+        let stamp = Int(Date.now.timeIntervalSince1970)
+        let backupDir = appSupport.appendingPathComponent("DatabaseRecovery-\(stamp)", isDirectory: true)
+        try? fm.createDirectory(at: backupDir, withIntermediateDirectories: true)
+        for file in storeFiles {
+            let destination = backupDir.appendingPathComponent(file.lastPathComponent)
+            try? fm.moveItem(at: file, to: destination)
+        }
+    }
+
     /// Creates an isolated in-memory container for previews and unit tests.
     static func makeInMemoryContainer() throws -> ModelContainer {
-        let schema = Schema([
-            WalletAccount.self,
-            CategoryItem.self,
-            TransactionRecord.self,
-            InvoiceRecord.self,
-            TransitCard.self,
-            SubscriptionRule.self
-        ])
+        let schema = Self.appSchema
         let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
         let container = try ModelContainer(for: schema, configurations: [configuration])
-        seedDefaultsIfNeeded(context: container.mainContext)
+        seedDefaultsIfNeeded(context: container.mainContext, isPersistentStore: false)
         return container
     }
 
     func seedDefaultsIfNeeded(context: ModelContext) {
-        Self.seedDefaultsIfNeeded(context: context)
+        guard !hasSeededDefaults else { return }
+        hasSeededDefaults = true
+        Self.seedDefaultsIfNeeded(context: context, isPersistentStore: true)
     }
 
-    static func seedDefaultsIfNeeded(context: ModelContext) {
+    static func seedDefaultsIfNeeded(context: ModelContext, isPersistentStore: Bool = false) {
         let existingWallets = (try? context.fetch(FetchDescriptor<WalletAccount>(
             sortBy: [SortDescriptor(\.createdAt)]
         ))) ?? []
@@ -93,22 +124,42 @@ final class AppContainer {
             }
         }
 
-        // Backfill legacy v1 TransactionRecords that lack walletAccountID so they stay linked to existing wallets.
+        // Backfill legacy v1 TransactionRecords that lack walletAccountID so they stay linked to existing wallets,
+        // and unify legacy "校正回歸" reconciliation category label to "餘額校正".
+        let shouldRunTransferMigration = !isPersistentStore || !UserDefaults.standard.bool(forKey: legacyTransferMigrationKey)
         let existingTransactions = (try? context.fetch(FetchDescriptor<TransactionRecord>())) ?? []
-        let primaryBank = bankWallets.first(where: { $0.isShortcutTarget == true }) ?? bankWallets.first
-        for tx in existingTransactions where tx.walletAccountID == nil && !tx.isExcludedFromIncomeExpense {
-            if tx.walletType == .cash, let primaryCash {
-                tx.walletAccountID = primaryCash.id
-                tx.walletNameSnapshot = primaryCash.name
-            } else if tx.walletType == .bank, let primaryBank {
-                tx.walletAccountID = primaryBank.id
-                tx.walletNameSnapshot = primaryBank.name
+        let primaryBank = bankWallets.first(where: { $0.showsOnDashboard && $0.receivesPostShortcut })
+            ?? bankWallets.first(where: { $0.receivesPostShortcut })
+            ?? bankWallets.first(where: { $0.showsOnDashboard })
+            ?? bankWallets.first
+        let visibleCash = cashWallets
+            .filter(\.showsOnDashboard)
+            .sorted { ($0.orderIndex, $0.createdAt) < ($1.orderIndex, $1.createdAt) }
+            .first ?? primaryCash
+
+        for tx in existingTransactions {
+            if tx.kind == .reconciliation && tx.categoryName == "校正回歸" {
+                tx.categoryName = "餘額校正"
+            }
+            if tx.walletAccountID == nil && !tx.isExcludedFromIncomeExpense {
+                if tx.walletType == .cash, let visibleCash {
+                    tx.walletAccountID = visibleCash.id
+                    tx.walletNameSnapshot = visibleCash.name
+                } else if tx.walletType == .bank, let primaryBank {
+                    tx.walletAccountID = primaryBank.id
+                    tx.walletNameSnapshot = primaryBank.name
+                }
             }
         }
 
-        // Retroactively migrate historical wallet-to-wallet transfers so principal legs don't inflate
+        // Retroactively migrate historical wallet-to-wallet transfers once so principal legs don't inflate
         // income/expense statements while preserving exact wallet balances and keeping fee records intact.
-        WalletBalanceService.migrateLegacyTransfersIfNeeded(existingTransactions)
+        if shouldRunTransferMigration {
+            WalletBalanceService.migrateLegacyTransfersIfNeeded(existingTransactions)
+            if isPersistentStore {
+                UserDefaults.standard.set(true, forKey: legacyTransferMigrationKey)
+            }
+        }
 
         // 2. Category seeding & lossless upgrades:
         //    - v1 "車票" -> archived in favor of 三鐵 + 輕軌 + 公車／客運

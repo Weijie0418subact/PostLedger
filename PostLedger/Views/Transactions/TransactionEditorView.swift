@@ -43,7 +43,11 @@ struct TransactionEditorView: View {
             _selectedWalletAccountID = State(initialValue: tx.walletAccountID)
             _fallbackWalletType = State(initialValue: tx.walletType)
             _kind = State(initialValue: tx.kind)
-            _amountText = State(initialValue: (tx.kind == .reconciliation || tx.kind == .transfer) ? String(tx.amount) : String(format: "%.0f", abs(tx.amount)))
+            _amountText = State(
+                initialValue: CurrencyFormatter.editableString(
+                    (tx.kind == .reconciliation || tx.kind == .transfer) ? tx.amount : abs(tx.amount)
+                )
+            )
             _date = State(initialValue: tx.date)
             _selectedCategoryName = State(initialValue: tx.categoryName)
             _merchant = State(initialValue: tx.merchant)
@@ -97,11 +101,21 @@ struct TransactionEditorView: View {
         return banks + cash
     }
 
+    private var selectableWallets: [WalletAccount] {
+        var list = activeWallets
+        if let currentID = selectedWalletAccountID ?? initialAccountID,
+           !list.contains(where: { $0.id == currentID }),
+           let hiddenMatch = wallets.first(where: { $0.id == currentID }) {
+            list.append(hiddenMatch)
+        }
+        return list
+    }
+
     private var selectedWalletAccount: WalletAccount? {
         if let id = selectedWalletAccountID {
             return wallets.first(where: { $0.id == id })
         }
-        return activeWallets.first(where: { $0.walletType == fallbackWalletType }) ?? activeWallets.first
+        return selectableWallets.first(where: { $0.walletType == fallbackWalletType }) ?? selectableWallets.first
     }
 
     private var availableCategories: [CategoryItem] {
@@ -117,7 +131,7 @@ struct TransactionEditorView: View {
     }
 
     private var parsedAmount: Double? {
-        Double(amountText.replacingOccurrences(of: ",", with: "").trimmingCharacters(in: .whitespaces))
+        CurrencyFormatter.parseAmount(amountText)
     }
 
     var body: some View {
@@ -140,10 +154,11 @@ struct TransactionEditorView: View {
                     }
 
                     if includeInIncomeExpense {
-                        if !activeWallets.isEmpty {
+                        if !selectableWallets.isEmpty {
                             Picker("錢包帳戶", selection: $selectedWalletAccountID) {
-                                ForEach(activeWallets) { wallet in
-                                    Label(wallet.name, systemImage: wallet.walletType.iconName)
+                                ForEach(selectableWallets) { wallet in
+                                    let displayTitle = wallet.showsOnDashboard ? wallet.name : "\(wallet.name)（已隱藏）"
+                                    Label(displayTitle, systemImage: wallet.walletType.iconName)
                                         .tag(UUID?.some(wallet.id))
                                 }
                             }
@@ -161,7 +176,7 @@ struct TransactionEditorView: View {
                         HStack {
                             Text("類型")
                             Spacer()
-                            Text("校正回歸（可調整差額）")
+                            Text("餘額校正（可調整差額）")
                                 .foregroundStyle(.secondary)
                         }
                     } else {
@@ -185,7 +200,7 @@ struct TransactionEditorView: View {
                 }
 
                 if kind != .reconciliation {
-                    Section("消費／收入項目") {
+                    Section("收支分類") {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 10)], spacing: 10) {
                             ForEach(availableCategories) { category in
                                 let isSelected = (selectedCategoryName == category.name)
@@ -230,8 +245,8 @@ struct TransactionEditorView: View {
                                         .foregroundStyle(themeManager.buttonColor)
                                     TextField(
                                         kind == .income
-                                            ? "輸入自訂收入項目名稱（選填）"
-                                            : "輸入自訂消費項目名稱（選填）",
+                                            ? "輸入自訂收入分類名稱（選填）"
+                                            : "輸入自訂支出分類名稱（選填）",
                                         text: $customOtherCategoryName
                                     )
                                     .focused($isCustomOtherFieldFocused)
@@ -274,8 +289,7 @@ struct TransactionEditorView: View {
                 if let existingTransaction {
                     Section {
                         Button(role: .destructive) {
-                            modelContext.delete(existingTransaction)
-                            try? modelContext.save()
+                            WalletBalanceService.deleteTransaction(existingTransaction, in: modelContext)
                             dismiss()
                         } label: {
                             Label("刪除此筆紀錄", systemImage: "trash")
@@ -340,7 +354,7 @@ struct TransactionEditorView: View {
 
     private var canSave: Bool {
         guard let val = parsedAmount else { return false }
-        if kind == .reconciliation { return true }
+        if kind == .reconciliation { return abs(val) >= 0.01 }
         return val > 0
     }
 
@@ -351,7 +365,7 @@ struct TransactionEditorView: View {
 
         let wantIncome = (kind == .income)
         let finalCategoryName = (kind == .reconciliation)
-            ? "校正回歸"
+            ? "餘額校正"
             : WalletBalanceService.resolveCategoryName(
                 selectedCategoryName: selectedCategoryName,
                 customOtherInput: customOtherCategoryName
@@ -370,6 +384,9 @@ struct TransactionEditorView: View {
             tx.excludeFromIncomeExpense = !includeInIncomeExpense
             tx.kind = kind
             tx.amount = (kind == .reconciliation || kind == .transfer) ? amount : abs(amount)
+            if kind == .reconciliation, let book = tx.bookBalanceSnapshot {
+                tx.actualBalanceSnapshot = book + amount
+            }
             tx.date = date
             tx.categoryName = finalCategoryName
             tx.categoryIcon = icon

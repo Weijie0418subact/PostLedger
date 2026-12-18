@@ -32,6 +32,12 @@ struct AnalyticsView: View {
         return banks + cash
     }
 
+    private var hiddenWallets: [WalletAccount] {
+        wallets
+            .filter { !$0.showsOnDashboard }
+            .sorted { ($0.orderIndex, $0.createdAt) < ($1.orderIndex, $1.createdAt) }
+    }
+
     private var selectedWalletLabel: String {
         if let id = walletAccountIDFilter,
            let w = wallets.first(where: { $0.id == id }) {
@@ -181,6 +187,13 @@ struct AnalyticsView: View {
                     Divider()
                     ForEach(activeWallets) { wallet in
                         Button(wallet.name) { walletAccountIDFilter = wallet.id }
+                    }
+                    if !hiddenWallets.isEmpty {
+                        Section("已隱藏錢包") {
+                            ForEach(hiddenWallets) { wallet in
+                                Button("\(wallet.name)（已隱藏）") { walletAccountIDFilter = wallet.id }
+                            }
+                        }
                     }
                 } label: {
                     Label(selectedWalletLabel, systemImage: "chevron.up.chevron.down")
@@ -546,15 +559,12 @@ private struct QuickAddTicketSheet: View {
     ]
 
     private var parsedBaseAmount: Double {
-        max(0, Double(baseAmountText.replacingOccurrences(of: ",", with: "").trimmingCharacters(in: .whitespaces)) ?? 0)
+        max(0, CurrencyFormatter.parseAmount(baseAmountText) ?? 0)
     }
 
     private var parsedNonReservedDeduction: Double {
-        let cleaned = nonReservedDeductionText
-            .replacingOccurrences(of: "-", with: "")
-            .replacingOccurrences(of: ",", with: "")
-            .trimmingCharacters(in: .whitespaces)
-        return max(0, Double(cleaned) ?? 0)
+        let cleaned = nonReservedDeductionText.replacingOccurrences(of: "-", with: "")
+        return max(0, CurrencyFormatter.parseAmount(cleaned) ?? 0)
     }
 
     private var parsedDiscountMultiplier: Double? {
@@ -621,9 +631,12 @@ private struct QuickAddTicketSheet: View {
                                     .keyboardType(.decimalPad)
                                     .font(.title2.bold().monospacedDigit())
                                     .onChange(of: baseAmountText) { _, newValue in
-                                        let trimmed = newValue.trimmingCharacters(in: .whitespaces)
-                                        if trimmed != "900" {
-                                            selectedPresetID = nil
+                                        if let pid = selectedPresetID,
+                                           let preset = QuickTicketPreset.defaults.first(where: { $0.id == pid }) {
+                                            let currentVal = CurrencyFormatter.parseAmount(newValue) ?? -1
+                                            if abs(currentVal - preset.baseAmount) > 0.001 {
+                                                selectedPresetID = nil
+                                            }
                                         }
                                     }
                             }
@@ -942,7 +955,8 @@ private struct QuickAddTicketSheet: View {
     private func saveTicket() {
         guard canSave else { return }
 
-        let matchedCategory = categories.first(where: { $0.name == selectedCategoryName })
+        let matchedCategory = categories.first(where: { !$0.isIncome && $0.name == selectedCategoryName })
+            ?? categories.first(where: { $0.name == selectedCategoryName })
         let fallbackIcon = ticketCategories.first(where: { $0.name == selectedCategoryName })?.icon ?? "train.side.front.car"
 
         var noteParts: [String] = []
@@ -1053,8 +1067,7 @@ private struct TicketHistorySheet: View {
                             .buttonStyle(.plain)
                             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                                 Button(role: .destructive) {
-                                    modelContext.delete(record)
-                                    try? modelContext.save()
+                                    WalletBalanceService.deleteTransaction(record, in: modelContext)
                                 } label: {
                                     Label("刪除", systemImage: "trash")
                                 }
@@ -1134,8 +1147,7 @@ private struct QuarterDetailSheet: View {
                             .buttonStyle(.plain)
                             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                                 Button(role: .destructive) {
-                                    modelContext.delete(record)
-                                    try? modelContext.save()
+                                    WalletBalanceService.deleteTransaction(record, in: modelContext)
                                 } label: {
                                     Label("刪除", systemImage: "trash")
                                 }

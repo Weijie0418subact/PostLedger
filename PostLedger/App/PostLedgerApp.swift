@@ -17,13 +17,18 @@ struct PostLedgerApp: App {
                     .environment(themeManager)
                     .modelContainer(sharedContainer.modelContainer)
                     .task {
-                        sharedContainer.seedDefaultsIfNeeded(context: sharedContainer.modelContainer.mainContext)
+                        let context = sharedContainer.modelContainer.mainContext
+                        sharedContainer.seedDefaultsIfNeeded(context: context)
+                        if let notice = sharedContainer.storeRecoveryNotice {
+                            urlFeedbackMessage = notice
+                        }
                         await reminderManager.ensureDefaultScheduleIfNeeded()
+                        BackupService.shared.performAutoICloudBackupIfNeeded(context: context)
                     }
                     .onOpenURL { url in
                         handleIncomingURL(url)
                     }
-                    .alert("捷徑匯入結果", isPresented: Binding(
+                    .alert("系統通知", isPresented: Binding(
                         get: { urlFeedbackMessage != nil },
                         set: { if !$0 { urlFeedbackMessage = nil } }
                     )) {
@@ -97,40 +102,46 @@ struct PostLedgerApp: App {
             }
 
         case "add":
-            guard let amountStr = queryItems["amount"], let amount = Double(amountStr), amount > 0 else { return }
+            guard let amountStr = queryItems["amount"],
+                  let amount = CurrencyFormatter.parsePositiveAmount(amountStr) else {
+                urlFeedbackMessage = "金額格式無效，請提供大於 0 的數字。"
+                return
+            }
             let wallet = WalletType(rawValue: queryItems["wallet"] ?? "") ?? .cash
-            let kind = TransactionKind(rawValue: queryItems["kind"] ?? "") ?? .expense
-            let effectiveKind: TransactionKind = (kind == .reconciliation || kind == .transfer) ? .expense : kind
-            let category = queryItems["category"] ?? "其他項目"
-            let note = queryItems["note"] ?? ""
+            let rawKind = TransactionKind(rawValue: queryItems["kind"] ?? "") ?? .expense
+            let effectiveKind: TransactionKind = (rawKind == .income) ? .income : .expense
+            let rawCategory = (queryItems["category"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let category = rawCategory.isEmpty ? "其他項目" : rawCategory
+            let note = (queryItems["note"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
 
-            let wallets = (try? context.fetch(FetchDescriptor<WalletAccount>(
-                sortBy: [SortDescriptor(\.createdAt)]
+            let targetWallet = WalletBalanceService.resolveOrCreateTargetWallet(
+                for: wallet,
+                in: context
+            )
+
+            let wantIncome = (effectiveKind == .income)
+            let categories = (try? context.fetch(FetchDescriptor<CategoryItem>(
+                sortBy: [SortDescriptor(\.sortOrder)]
             ))) ?? []
-            let targetWallet: WalletAccount? = (wallet == .bank)
-                ? (wallets.first(where: { $0.walletType == .bank && $0.showsOnDashboard && $0.receivesPostShortcut })
-                    ?? wallets.first(where: { $0.walletType == .bank && $0.showsOnDashboard })
-                    ?? wallets.first(where: { $0.walletType == .bank }))
-                : wallets.first(where: { $0.walletType == .cash })
+            let matched = categories.first(where: { $0.name == category && $0.isIncome == wantIncome })
+                ?? categories.first(where: { $0.name == category })
 
-            let categories = (try? context.fetch(FetchDescriptor<CategoryItem>())) ?? []
-            let matched = categories.first(where: { $0.name == category })
             let record = TransactionRecord(
-                walletType: wallet,
+                walletType: targetWallet.walletType,
                 kind: effectiveKind,
                 amount: amount,
                 date: .now,
-                categoryName: category,
-                categoryIcon: matched?.icon ?? "tag.fill",
-                isTransport: matched?.isTransport ?? WalletBalanceService.isTransportCategoryName(category),
+                categoryName: matched?.name ?? category,
+                categoryIcon: matched?.icon ?? (wantIncome ? "plus.circle.fill" : "tag.fill"),
+                isTransport: !wantIncome && (matched?.isTransport ?? WalletBalanceService.isTransportCategoryName(category)),
                 note: note,
                 source: .manual,
-                walletAccountID: targetWallet?.id,
-                walletNameSnapshot: targetWallet?.name
+                walletAccountID: targetWallet.id,
+                walletNameSnapshot: targetWallet.name
             )
             context.insert(record)
             try? context.save()
-            urlFeedbackMessage = "已記錄 \(record.displayWalletBadge)\(record.kind.displayName) \(CurrencyFormatter.format(amount))"
+            urlFeedbackMessage = "已記入「\(record.displayWalletBadge)」\(record.kind.displayName) \(CurrencyFormatter.format(amount))（\(record.categoryName)）"
 
         default:
             break

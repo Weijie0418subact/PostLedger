@@ -5,6 +5,7 @@ import UIKit
 struct DashboardView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(ThemeManager.self) private var themeManager
+    @Environment(ReminderManager.self) private var reminderManager
 
     @Query(sort: \WalletAccount.createdAt)
     private var wallets: [WalletAccount]
@@ -215,7 +216,7 @@ struct DashboardView: View {
                 Button("取消", role: .cancel) { initialBalanceWallet = nil }
                 Button("儲存") {
                     if let wallet = initialBalanceWallet,
-                       let value = Double(initialBalanceText.replacingOccurrences(of: ",", with: "")) {
+                       let value = CurrencyFormatter.parseAmount(initialBalanceText) {
                         wallet.initialBalance = value
                         try? modelContext.save()
                     }
@@ -305,6 +306,7 @@ struct DashboardView: View {
                 Spacer()
             }
             if let first = pendingReviewRecords.first {
+                let maskPendingBank = (hideBankBalance && first.walletType == .bank)
                 Button {
                     editingTransaction = first
                 } label: {
@@ -312,13 +314,13 @@ struct DashboardView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("\(first.merchant) ・ \(first.categoryName)")
                                 .font(.subheadline.weight(.medium))
-                            Text(first.rawNotificationText ?? first.note)
+                            Text(maskPendingBank ? "已隱藏銀行通知明細，點擊進入核對" : (first.rawNotificationText ?? first.note))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
                         Spacer()
-                        Text(CurrencyFormatter.format(first.signedImpact, showSign: true))
+                        Text(maskPendingBank ? "NT$ ••••" : CurrencyFormatter.format(first.signedImpact, showSign: true))
                             .font(.subheadline.bold())
                         Image(systemName: "chevron.right")
                             .font(.caption)
@@ -519,7 +521,7 @@ struct DashboardView: View {
             }
 
             if let lastReconciled = wallet.lastReconciledAt {
-                Text("上次校正回歸：\(lastReconciled.formatted(date: .abbreviated, time: .shortened))")
+                Text("上次餘額校正：\(lastReconciled.formatted(date: .abbreviated, time: .shortened))")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
@@ -539,7 +541,7 @@ struct DashboardView: View {
                 Button {
                     reconcilingWallet = wallet
                 } label: {
-                    Label("校正回歸", systemImage: "slider.horizontal.3")
+                    Label("餘額校正", systemImage: "slider.horizontal.3")
                         .font(.subheadline.weight(.semibold))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 9)
@@ -564,7 +566,7 @@ struct DashboardView: View {
                         }
                     }
                     Button {
-                        initialBalanceText = String(format: "%.0f", wallet.initialBalance)
+                        initialBalanceText = CurrencyFormatter.editableString(wallet.initialBalance)
                         initialBalanceWallet = wallet
                     } label: {
                         Label("設定「\(wallet.name)」初始餘額", systemImage: "slider.horizontal.2.square")
@@ -601,7 +603,7 @@ struct DashboardView: View {
     private var transitCardsSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label("悠遊卡／電子票證", systemImage: "creditcard.and.123")
+                Label("電子票證", systemImage: "creditcard.and.123")
                     .font(.headline)
                 Spacer()
                 NavigationLink {
@@ -675,9 +677,13 @@ struct DashboardView: View {
                     Text("今天尚未新增任何紀錄")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                    Text("每晚 21:00 會推播提醒您核對本日消費")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
+                    Text(
+                        reminderManager.isEnabled
+                        ? "每日 \(reminderManager.formattedTime) 會推播提醒您核對本日收支"
+                        : "可於「設定」開啟每日記帳推播提醒"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 24)
@@ -689,7 +695,7 @@ struct DashboardView: View {
                         Button {
                             editingTransaction = record
                         } label: {
-                            TransactionRowView(record: record)
+                            TransactionRowView(record: record, maskBankSensitiveDetails: hideBankBalance)
                                 .padding(.horizontal)
                                 .padding(.vertical, 10)
                         }
@@ -1228,7 +1234,7 @@ private struct TransitCardBalanceSheet: View {
 
     init(card: TransitCard) {
         self.card = card
-        _balanceText = State(initialValue: String(format: "%.0f", card.balance))
+        _balanceText = State(initialValue: CurrencyFormatter.editableString(card.balance))
     }
 
     var body: some View {
@@ -1263,13 +1269,13 @@ private struct TransitCardBalanceSheet: View {
                         TextField("自訂增減金額（例如 200 或 -35）", text: $deltaText)
                             .keyboardType(.numbersAndPunctuation)
                         Button("套用") {
-                            if let delta = Double(deltaText.replacingOccurrences(of: ",", with: "")) {
+                            if let delta = CurrencyFormatter.parseAmount(deltaText) {
                                 applyDelta(delta)
                                 deltaText = ""
                             }
                         }
                         .tint(themeManager.buttonColor)
-                        .disabled(Double(deltaText.replacingOccurrences(of: ",", with: "")) == nil)
+                        .disabled(CurrencyFormatter.parseAmount(deltaText) == nil)
                     }
                 }
             }
@@ -1281,7 +1287,7 @@ private struct TransitCardBalanceSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("儲存") {
-                        if let val = Double(balanceText.replacingOccurrences(of: ",", with: "")) {
+                        if let val = CurrencyFormatter.parseAmount(balanceText) {
                             card.balance = val
                             card.updatedAt = .now
                             try? modelContext.save()
@@ -1289,7 +1295,7 @@ private struct TransitCardBalanceSheet: View {
                         dismiss()
                     }
                     .tint(themeManager.buttonColor)
-                    .disabled(Double(balanceText.replacingOccurrences(of: ",", with: "")) == nil)
+                    .disabled(CurrencyFormatter.parseAmount(balanceText) == nil)
                 }
             }
         }
@@ -1305,8 +1311,8 @@ private struct TransitCardBalanceSheet: View {
     }
 
     private func applyDelta(_ delta: Double) {
-        let base = Double(balanceText.replacingOccurrences(of: ",", with: "")) ?? card.balance
-        balanceText = String(format: "%.0f", base + delta)
+        let base = CurrencyFormatter.parseAmount(balanceText) ?? card.balance
+        balanceText = CurrencyFormatter.editableString(base + delta)
     }
 }
 
@@ -1343,16 +1349,32 @@ private struct WalletTransferSheet: View {
     }
 
     private var parsedAmount: Double {
-        Double(amountText.replacingOccurrences(of: ",", with: "")) ?? 0
+        CurrencyFormatter.parsePositiveAmount(amountText) ?? 0
     }
 
     private var parsedFee: Double {
         guard useInterbankFee else { return 0 }
-        return max(0, Double(feeText.replacingOccurrences(of: ",", with: "")) ?? 0)
+        return max(0, CurrencyFormatter.parseAmount(feeText) ?? 0)
     }
 
     private var recentTransfers: [TransactionRecord] {
-        Array(allTransactions.filter { $0.kind == .transfer && $0.amount < 0 }.prefix(8))
+        let outgoingGroupIDs = Set(
+            allTransactions
+                .filter { $0.kind == .transfer && $0.amount < 0 }
+                .compactMap(\.transferGroupID)
+        )
+        let anchors = allTransactions.filter { record in
+            guard record.kind == .transfer else { return false }
+            if record.amount < 0 {
+                return true
+            }
+            // Also surface orphaned incoming transfer legs (e.g. if the source wallet was permanently deleted)
+            if let gid = record.transferGroupID {
+                return !outgoingGroupIDs.contains(gid)
+            }
+            return false
+        }
+        return Array(anchors.prefix(8))
     }
 
     var body: some View {
@@ -1421,7 +1443,11 @@ private struct WalletTransferSheet: View {
                             }
                             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                                 Button(role: .destructive) {
-                                    deleteTransferPair(outgoing: record)
+                                    WalletBalanceService.deleteTransferGroup(
+                                        anchor: record,
+                                        allTransactions: allTransactions,
+                                        in: modelContext
+                                    )
                                 } label: {
                                     Label("刪除互轉", systemImage: "trash")
                                 }
@@ -1431,7 +1457,7 @@ private struct WalletTransferSheet: View {
                     }
                 }
             }
-            .navigationTitle("錢包互轉")
+            .navigationTitle("提款／錢包互轉")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -1454,8 +1480,15 @@ private struct WalletTransferSheet: View {
             .onChange(of: fromWalletID) { _, _ in
                 syncDefaultTargetAndNote()
             }
+            .onChange(of: toWalletID) { _, _ in
+                syncNoteForCurrentDirectionIfDefault()
+            }
         }
     }
+
+    private static let defaultAutoNotes: Set<String> = [
+        "ATM 提款領現", "現金存入銀行", "銀行帳戶互轉", "現金袋互轉"
+    ]
 
     private func syncDefaultTargetAndNote() {
         guard let from = fromWallet else { return }
@@ -1467,13 +1500,28 @@ private struct WalletTransferSheet: View {
                 toWalletID = availableWallets.first(where: { $0.id != from.id })?.id
             }
         }
+        syncNoteForCurrentDirectionIfDefault(forceFeeSync: true)
+    }
+
+    private func syncNoteForCurrentDirectionIfDefault(forceFeeSync: Bool = false) {
+        guard let from = fromWallet else { return }
+        let targetType = toWallet?.walletType ?? .cash
         if from.walletType == .cash {
             useInterbankFee = false
-            note = "現金存入銀行"
-        } else if toWallet?.walletType == .cash {
+        } else if forceFeeSync {
+            useInterbankFee = true
+        }
+
+        guard note.isEmpty || Self.defaultAutoNotes.contains(note) else { return }
+        switch (from.walletType, targetType) {
+        case (.bank, .cash):
             note = "ATM 提款領現"
-        } else {
+        case (.cash, .bank):
+            note = "現金存入銀行"
+        case (.bank, .bank):
             note = "銀行帳戶互轉"
+        case (.cash, .cash):
+            note = "現金袋互轉"
         }
     }
 
@@ -1537,24 +1585,5 @@ private struct WalletTransferSheet: View {
 
         try? modelContext.save()
         dismiss()
-    }
-
-    private func deleteTransferPair(outgoing: TransactionRecord) {
-        if let groupID = outgoing.transferGroupID {
-            for record in allTransactions where record.kind == .transfer && record.transferGroupID == groupID {
-                modelContext.delete(record)
-            }
-        } else {
-            if let matchingIn = allTransactions.first(where: {
-                $0.kind == .transfer &&
-                $0.amount > 0 &&
-                abs($0.amount - abs(outgoing.amount)) < 0.001 &&
-                abs($0.date.timeIntervalSince(outgoing.date)) <= 5.0
-            }) {
-                modelContext.delete(matchingIn)
-            }
-            modelContext.delete(outgoing)
-        }
-        try? modelContext.save()
     }
 }

@@ -1,7 +1,7 @@
 import SwiftData
 import SwiftUI
 
-/// Dedicated per-wallet "校正回歸" sheet to adjust book balance to match actual bank/cash balance.
+/// Dedicated per-wallet "餘額校正" sheet to adjust book balance to match actual bank/cash balance.
 struct ReconciliationSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
@@ -14,8 +14,7 @@ struct ReconciliationSheet: View {
     @State private var note: String = ""
 
     private var parsedActual: Double? {
-        let cleaned = actualBalanceText.replacingOccurrences(of: ",", with: "").trimmingCharacters(in: .whitespaces)
-        return Double(cleaned)
+        CurrencyFormatter.parseAmount(actualBalanceText)
     }
 
     private var delta: Double? {
@@ -45,15 +44,15 @@ struct ReconciliationSheet: View {
                     HStack {
                         Text("實際餘額 (NT$)")
                         TextField("例如 3500", text: $actualBalanceText)
-                            .keyboardType(.decimalPad)
+                            .keyboardType(.numbersAndPunctuation)
                             .multilineTextAlignment(.trailing)
                     }
 
                     if let delta {
                         HStack {
-                            Text("校正回歸差額")
+                            Text("餘額校正差額")
                             Spacer()
-                            if abs(delta) < 0.01 {
+                            if abs(delta) < 0.005 {
                                 Label("帳目完全相符", systemImage: "checkmark.circle.fill")
                                     .foregroundStyle(.green)
                             } else {
@@ -68,12 +67,12 @@ struct ReconciliationSheet: View {
                 }
 
                 Section {
-                    Text("「校正回歸」會建立一筆餘額調整紀錄並只套用至「\(wallet.name)」，不會影響其他錢包，也不會計入日常交通或飲食支出統計。")
+                    Text("「餘額校正」會建立一筆餘額調整紀錄並只套用至「\(wallet.name)」，不會影響其他錢包，也不會計入日常交通或一般支出統計。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
             }
-            .navigationTitle("餘額校正回歸")
+            .navigationTitle("餘額校正")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -88,15 +87,16 @@ struct ReconciliationSheet: View {
                 }
             }
             .onAppear {
-                actualBalanceText = String(format: "%.0f", currentBookBalance)
+                actualBalanceText = CurrencyFormatter.editableString(currentBookBalance)
             }
         }
     }
 
     private func applyReconciliation() {
         guard let actual = parsedActual else { return }
-        let adjustment = actual - currentBookBalance
+        let adjustment = ((actual - currentBookBalance) * 100).rounded() / 100
         let now = Date.now
+        let trimmedNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
 
         if abs(adjustment) >= 0.01 {
             let record = TransactionRecord(
@@ -104,12 +104,12 @@ struct ReconciliationSheet: View {
                 kind: .reconciliation,
                 amount: adjustment,
                 date: now,
-                categoryName: "校正回歸",
+                categoryName: "餘額校正",
                 categoryIcon: "slider.horizontal.3",
                 isTransport: false,
-                note: note.isEmpty
+                note: trimmedNote.isEmpty
                     ? "帳面 \(CurrencyFormatter.format(currentBookBalance)) → 實際 \(CurrencyFormatter.format(actual))"
-                    : note,
+                    : trimmedNote,
                 merchant: "\(wallet.name)餘額盤點",
                 source: .reconciliation,
                 actualBalanceSnapshot: actual,

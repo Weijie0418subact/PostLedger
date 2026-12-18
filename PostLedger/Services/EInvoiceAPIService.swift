@@ -74,10 +74,12 @@ struct EInvoiceAPIService: Sendable {
 
     private static func mapPayloads(_ payloads: [RemoteInvoicePayload]) -> [ParsedInvoice] {
         payloads.compactMap { item in
-            guard item.amount > 0 else { return nil }
+            guard item.amount.isFinite, item.amount > 0 else { return nil }
+            let invNo = item.invNum.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            guard EInvoiceParser.isValidInvoiceNumber(invNo) else { return nil }
             let date = EInvoiceParser.parseFlexibleDate(item.invDate) ?? .now
             return ParsedInvoice(
-                invoiceNumber: item.invNum.uppercased(),
+                invoiceNumber: invNo,
                 date: date,
                 sellerName: item.sellerName ?? "載具商店",
                 amount: item.amount,

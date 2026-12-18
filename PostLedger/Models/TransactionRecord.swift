@@ -31,6 +31,9 @@ final class TransactionRecord {
     var transferGroupID: UUID?
     var excludeFromIncomeExpense: Bool?
 
+    // Optional v3.0 field for wall-clock creation timestamp (accurate duplicate push detection)
+    var createdAt: Date?
+
     var walletType: WalletType {
         get { WalletType(rawValue: walletTypeRaw) ?? .cash }
         set { walletTypeRaw = newValue.rawValue }
@@ -80,6 +83,7 @@ final class TransactionRecord {
 
     /// Signed impact on wallet balance.
     var signedImpact: Double {
+        guard amount.isFinite else { return 0 }
         if isExcludedFromIncomeExpense {
             return 0
         }
@@ -113,12 +117,14 @@ final class TransactionRecord {
         walletAccountID: UUID? = nil,
         walletNameSnapshot: String? = nil,
         transferGroupID: UUID? = nil,
-        excludeFromIncomeExpense: Bool? = nil
+        excludeFromIncomeExpense: Bool? = nil,
+        createdAt: Date? = .now
     ) {
+        let safeAmount = amount.isFinite ? amount : 0
         self.id = id
         self.walletTypeRaw = walletType.rawValue
         self.kindRaw = kind.rawValue
-        self.amount = (kind == .reconciliation || kind == .transfer) ? amount : abs(amount)
+        self.amount = (kind == .reconciliation || kind == .transfer) ? safeAmount : abs(safeAmount)
         self.date = date
         self.categoryName = categoryName
         self.categoryIcon = categoryIcon
@@ -135,5 +141,6 @@ final class TransactionRecord {
         self.walletNameSnapshot = walletNameSnapshot
         self.transferGroupID = transferGroupID
         self.excludeFromIncomeExpense = excludeFromIncomeExpense
+        self.createdAt = createdAt
     }
 }

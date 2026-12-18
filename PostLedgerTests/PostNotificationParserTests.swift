@@ -8,6 +8,7 @@ final class PostNotificationParserTests: XCTestCase {
             body: "您的郵局帳戶***5678於2026/12/11 14:20台灣Pay消費扣款NT$135元，特約商店：台灣中油。"
         )
         XCTAssertNotNil(parsed)
+        XCTAssertEqual(parsed?.detectedBank, .postOffice)
         XCTAssertEqual(parsed?.kind, .expense)
         XCTAssertEqual(parsed?.amount, 135)
         XCTAssertEqual(parsed?.accountTail, "5678")
@@ -15,7 +16,7 @@ final class PostNotificationParserTests: XCTestCase {
         XCTAssertEqual(parsed?.isTransport, true)
     }
 
-    func testParsesIncomeSalaryNotification() {
+    func testParsesIncomeSalaryNotificationAndIgnoresMessageCharacterFalsePositive() {
         let parsed = PostNotificationParser.parse(
             title: "行動郵局入帳通知",
             body: "您有一筆金額為新臺幣 32,500 元之轉入款項（摘要：薪資發放），帳戶末碼 1234。"
@@ -25,6 +26,79 @@ final class PostNotificationParserTests: XCTestCase {
         XCTAssertEqual(parsed?.amount, 32500)
         XCTAssertEqual(parsed?.accountTail, "1234")
         XCTAssertEqual(parsed?.suggestedCategory, "薪資／獎金")
+
+        // "交易訊息" contains "息" but must NOT be misclassified as "利息／投資"
+        let normalIncoming = PostNotificationParser.parse(
+            title: "行動郵局交易訊息",
+            body: "您的帳戶末碼 1234 轉入 NT$ 1,200 元。"
+        )
+        XCTAssertEqual(normalIncoming?.kind, .income)
+        XCTAssertEqual(normalIncoming?.suggestedCategory, "其他項目")
+    }
+
+    func testUncommadBalanceDigitMerchantsForeignCurrencyAndInterbankTransfer() {
+        // Uncomma'd balance (10580元) must be stripped completely without leaving "80元"
+        let uncommadBalanceOnly = PostNotificationParser.parse(
+            title: "行動郵局通知",
+            body: "您的存簿儲金帳戶最新餘額 10580元。"
+        )
+        XCTAssertNil(uncommadBalanceOnly)
+
+        let transferWithUncommadBalance = PostNotificationParser.parse(
+            title: "永豐銀行",
+            body: "您帳號***5678跨行轉出 5,000 元，手續費0元，帳戶餘額 10580元。"
+        )
+        XCTAssertEqual(transferWithUncommadBalance?.amount, 5000)
+        // "跨行轉出" with zero fee must NOT be misclassified as "手續費／稅金"
+        XCTAssertNotEqual(transferWithUncommadBalance?.suggestedCategory, "手續費／稅金")
+
+        // Digit-prefixed store names ("50嵐", "85度C") must extract price rather than brand digits
+        let drink50Lan = PostNotificationParser.parse(
+            title: "中國信託消費通知",
+            body: "刷卡消費：50嵐 65元"
+        )
+        XCTAssertEqual(drink50Lan?.amount, 65)
+        XCTAssertEqual(drink50Lan?.suggestedCategory, "飲料費")
+
+        let cafe85C = PostNotificationParser.parse(
+            title: "永豐信用卡",
+            body: "消費：85度C 120元"
+        )
+        XCTAssertEqual(cafe85C?.amount, 120)
+
+        // Foreign currency US$ without TWD equivalent must not record 1:1 as TWD
+        let foreignOnly = PostNotificationParser.parse(
+            title: "中國信託消費通知",
+            body: "您的信用卡於 Apple 刷卡消費 US$ 9.99。"
+        )
+        XCTAssertNil(foreignOnly)
+
+        // Post Office card used at "大戶屋" must detect Post Office rather than SinoPac DAWHO
+        let ootoya = PostNotificationParser.parse(
+            title: "行動郵局帳務異動",
+            body: "您於大戶屋刷卡消費 NT$ 380 元。"
+        )
+        XCTAssertEqual(ootoya?.detectedBank, .postOffice)
+        XCTAssertEqual(ootoya?.amount, 380)
+    }
+
+    func testNewYearEveYearlessDateRollover() {
+        var comps = DateComponents()
+        comps.year = 2027
+        comps.month = 1
+        comps.day = 1
+        comps.hour = 0
+        comps.minute = 2
+        let jan1 = Calendar.current.date(from: comps)!
+
+        let parsed = PostNotificationParser.parse(
+            title: "中國信託消費通知",
+            body: "您尾號8899的中國信託卡於12/31 23:58在全家刷卡消費NT$120元。",
+            receivedAt: jan1
+        )
+        XCTAssertNotNil(parsed)
+        let txYear = Calendar.current.component(.year, from: parsed!.date)
+        XCTAssertEqual(txYear, 2026)
     }
 
     func testParsesSplitRailAndLightRailTickets() {
@@ -158,7 +232,6 @@ final class PostNotificationParserTests: XCTestCase {
         )
         let rules = [disabledNetflix, disney, monthEndCloud]
 
-        // Exact day (12/16) and amount (260) matches Disney+
         let matchedTx = PostNotificationParser.parse(
             title: "中國信託消費通知",
             body: "您尾號8899的中國信託卡於2026/12/16 09:15刷卡消費扣款NT$260元。"
@@ -168,28 +241,24 @@ final class PostNotificationParserTests: XCTestCase {
         XCTAssertEqual(hit?.name, "Disney+")
         XCTAssertEqual(hit?.categoryName, "娛樂／訂閱")
 
-        // Wrong day -> nil
         let wrongDay = PostNotificationParser.parse(
             title: "中國信託消費通知",
             body: "您尾號8899的中國信託卡於2026/12/15 09:15刷卡消費扣款NT$260元。"
         )!
         XCTAssertNil(PostNotificationParser.matchSubscription(for: wrongDay, rules: rules))
 
-        // Wrong amount -> nil
         let wrongAmount = PostNotificationParser.parse(
             title: "中國信託消費通知",
             body: "您尾號8899的中國信託卡於2026/12/16 09:15刷卡消費扣款NT$290元。"
         )!
         XCTAssertNil(PostNotificationParser.matchSubscription(for: wrongAmount, rules: rules))
 
-        // Income on same day & amount -> nil
         let income = PostNotificationParser.parse(
             title: "行動郵局入帳通知",
             body: "您有一筆金額為新臺幣260元之轉入款項，時間2026/12/16 10:00。"
         )!
         XCTAssertNil(PostNotificationParser.matchSubscription(for: income, rules: rules))
 
-        // Day 31 clamps cleanly to Feb 28 in non-leap year 2026
         let febEnd = PostNotificationParser.parse(
             title: "永豐信用卡",
             body: "卡號末四碼4321於2026/02/28 08:00刷卡消費扣款NT$90元。"

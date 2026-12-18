@@ -19,6 +19,7 @@
 		CB12CD76B9FCD1500D2C4AD5 /* TransitCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = D20CE8F0FB967C9296FA688F /* TransitCard.swift */; };
 		9F877B1DC44DD7402426244D /* WalletAccount.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA877B7684191336AC559D25 /* WalletAccount.swift */; };
 		F2FDF15E7A7CCEC4DF5BFF83 /* AppVersionInfo.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A285BF474C1F7928D3EC60 /* AppVersionInfo.swift */; };
+		30A1B2C3D4E5F60718293A4C /* BackupService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30A1B2C3D4E5F60718293A4B /* BackupService.swift */; };
 		C94449D6BAAF0FE052C3B828 /* Code39BarcodeRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD72995FADFF128001E9305A /* Code39BarcodeRenderer.swift */; };
 		4E3A6918A1071A97BFC0252D /* CurrencyFormatter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20CFF012DEC4D5737B82F565 /* CurrencyFormatter.swift */; };
 		802E7384ECFC0865747385A6 /* EInvoiceAPIService.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6780D966C0771028312E38F /* EInvoiceAPIService.swift */; };
@@ -36,6 +37,7 @@
 		E681DE52466220F9ABBCED50 /* LaunchSplashView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2BFC7D236F1D74CB7A58208 /* LaunchSplashView.swift */; };
 		D2173CA0DD16B376F436829D /* MainTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCDBB9D0EF1B120A1F1CEF01 /* MainTabView.swift */; };
 		0AD6905DC6D3192E31954CF9 /* BankAndTransitManagerViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58A9B890523FF5D2FC3D37A9 /* BankAndTransitManagerViews.swift */; };
+		30A1B2C3D4E5F60718293A4E /* BackupAndRestoreView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30A1B2C3D4E5F60718293A4D /* BackupAndRestoreView.swift */; };
 		AF6FDA8E6E2CFE7DDCD02690 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 958401D5F0D570A079ED3B15 /* SettingsView.swift */; };
 		456711318F2E27BBAA60793B /* ThemeSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51C3A4EC2A79AB7EDF92229D /* ThemeSettingsView.swift */; };
 		16E2494270C382670EBE3E86 /* TransactionEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B313D296B05EDB69D5A7C1E0 /* TransactionEditorView.swift */; };
@@ -69,6 +71,7 @@
 		D20CE8F0FB967C9296FA688F /* TransitCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TransitCard.swift"; sourceTree = "<group>"; };
 		AA877B7684191336AC559D25 /* WalletAccount.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WalletAccount.swift"; sourceTree = "<group>"; };
 		F1A285BF474C1F7928D3EC60 /* AppVersionInfo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppVersionInfo.swift"; sourceTree = "<group>"; };
+		30A1B2C3D4E5F60718293A4B /* BackupService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BackupService.swift"; sourceTree = "<group>"; };
 		AD72995FADFF128001E9305A /* Code39BarcodeRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Code39BarcodeRenderer.swift"; sourceTree = "<group>"; };
 		20CFF012DEC4D5737B82F565 /* CurrencyFormatter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CurrencyFormatter.swift"; sourceTree = "<group>"; };
 		C6780D966C0771028312E38F /* EInvoiceAPIService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "EInvoiceAPIService.swift"; sourceTree = "<group>"; };
@@ -86,6 +89,7 @@
 		A2BFC7D236F1D74CB7A58208 /* LaunchSplashView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LaunchSplashView.swift"; sourceTree = "<group>"; };
 		CCDBB9D0EF1B120A1F1CEF01 /* MainTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MainTabView.swift"; sourceTree = "<group>"; };
 		58A9B890523FF5D2FC3D37A9 /* BankAndTransitManagerViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BankAndTransitManagerViews.swift"; sourceTree = "<group>"; };
+		30A1B2C3D4E5F60718293A4D /* BackupAndRestoreView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BackupAndRestoreView.swift"; sourceTree = "<group>"; };
 		958401D5F0D570A079ED3B15 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SettingsView.swift"; sourceTree = "<group>"; };
 		51C3A4EC2A79AB7EDF92229D /* ThemeSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ThemeSettingsView.swift"; sourceTree = "<group>"; };
 		B313D296B05EDB69D5A7C1E0 /* TransactionEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TransactionEditorView.swift"; sourceTree = "<group>"; };
@@ -153,6 +157,7 @@
 			isa = PBXGroup;
 			children = (
 				F1A285BF474C1F7928D3EC60 /* AppVersionInfo.swift */,
+				30A1B2C3D4E5F60718293A4B /* BackupService.swift */,
 				AD72995FADFF128001E9305A /* Code39BarcodeRenderer.swift */,
 				20CFF012DEC4D5737B82F565 /* CurrencyFormatter.swift */,
 				C6780D966C0771028312E38F /* EInvoiceAPIService.swift */,
@@ -196,6 +201,7 @@
 			isa = PBXGroup;
 			children = (
 				58A9B890523FF5D2FC3D37A9 /* BankAndTransitManagerViews.swift */,
+				30A1B2C3D4E5F60718293A4D /* BackupAndRestoreView.swift */,
 				958401D5F0D570A079ED3B15 /* SettingsView.swift */,
 				51C3A4EC2A79AB7EDF92229D /* ThemeSettingsView.swift */,
 			);
@@ -379,6 +385,7 @@
 				CB12CD76B9FCD1500D2C4AD5 /* TransitCard.swift in Sources */,
 				9F877B1DC44DD7402426244D /* WalletAccount.swift in Sources */,
 				F2FDF15E7A7CCEC4DF5BFF83 /* AppVersionInfo.swift in Sources */,
+				30A1B2C3D4E5F60718293A4C /* BackupService.swift in Sources */,
 				C94449D6BAAF0FE052C3B828 /* Code39BarcodeRenderer.swift in Sources */,
 				4E3A6918A1071A97BFC0252D /* CurrencyFormatter.swift in Sources */,
 				802E7384ECFC0865747385A6 /* EInvoiceAPIService.swift in Sources */,
@@ -396,6 +403,7 @@
 				E681DE52466220F9ABBCED50 /* LaunchSplashView.swift in Sources */,
 				D2173CA0DD16B376F436829D /* MainTabView.swift in Sources */,
 				0AD6905DC6D3192E31954CF9 /* BankAndTransitManagerViews.swift in Sources */,
+				30A1B2C3D4E5F60718293A4E /* BackupAndRestoreView.swift in Sources */,
 				AF6FDA8E6E2CFE7DDCD02690 /* SettingsView.swift in Sources */,
 				456711318F2E27BBAA60793B /* ThemeSettingsView.swift in Sources */,
 				16E2494270C382670EBE3E86 /* TransactionEditorView.swift in Sources */,
@@ -436,9 +444,9 @@
 				ENABLE_TESTABILITY = YES;
 				GCC_DYNAMIC_NO_PIC = NO;
 				GCC_OPTIMIZATION_LEVEL = 0;
-				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
-				MARKETING_VERSION = 2.0.2;
-				CURRENT_PROJECT_VERSION = 9;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MARKETING_VERSION = 3.0.0;
+				CURRENT_PROJECT_VERSION = 10;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				ONLY_ACTIVE_ARCH = YES;
 				SDKROOT = iphoneos;
@@ -459,9 +467,9 @@
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
-				MARKETING_VERSION = 2.0.2;
-				CURRENT_PROJECT_VERSION = 9;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MARKETING_VERSION = 3.0.0;
+				CURRENT_PROJECT_VERSION = 10;
 				SDKROOT = iphoneos;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_VERSION = 6.0;

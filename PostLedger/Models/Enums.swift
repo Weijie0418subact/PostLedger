@@ -10,7 +10,7 @@ enum WalletType: String, CaseIterable, Codable, Sendable, Identifiable, AppEnum 
 
     var displayName: String {
         switch self {
-        case .bank: "銀行（郵局）"
+        case .bank: "銀行帳戶"
         case .cash: "現金"
         }
     }
@@ -42,7 +42,7 @@ enum WalletType: String, CaseIterable, Codable, Sendable, Identifiable, AppEnum 
 
     static var caseDisplayRepresentations: [WalletType: DisplayRepresentation] {
         [
-            .bank: DisplayRepresentation(title: "銀行（郵局）", image: .init(systemName: "building.columns.fill")),
+            .bank: DisplayRepresentation(title: "銀行帳戶", image: .init(systemName: "building.columns.fill")),
             .cash: DisplayRepresentation(title: "現金", image: .init(systemName: "banknote.fill"))
         ]
     }
@@ -66,7 +66,7 @@ enum TransactionKind: String, CaseIterable, Codable, Sendable, Identifiable, App
         switch self {
         case .expense: "支出"
         case .income: "收入"
-        case .reconciliation: "校正回歸"
+        case .reconciliation: "餘額校正"
         case .transfer: "錢包互轉"
         }
     }
@@ -79,8 +79,35 @@ enum TransactionKind: String, CaseIterable, Codable, Sendable, Identifiable, App
         [
             .expense: DisplayRepresentation(title: "支出"),
             .income: DisplayRepresentation(title: "收入"),
-            .reconciliation: DisplayRepresentation(title: "校正回歸"),
+            .reconciliation: DisplayRepresentation(title: "餘額校正"),
             .transfer: DisplayRepresentation(title: "錢包互轉")
+        ]
+    }
+}
+
+/// Restricted income/expense enum used exclusively by Siri / Shortcuts quick entry
+/// so internal `.reconciliation` and `.transfer` cases are never exposed as selectable options.
+enum QuickTransactionKind: String, CaseIterable, Codable, Sendable, Identifiable, AppEnum {
+    case expense
+    case income
+
+    var id: String { rawValue }
+
+    var transactionKind: TransactionKind {
+        switch self {
+        case .expense: .expense
+        case .income: .income
+        }
+    }
+
+    static var typeDisplayRepresentation: TypeDisplayRepresentation {
+        TypeDisplayRepresentation(name: "收支類型")
+    }
+
+    static var caseDisplayRepresentations: [QuickTransactionKind: DisplayRepresentation] {
+        [
+            .expense: DisplayRepresentation(title: "支出"),
+            .income: DisplayRepresentation(title: "收入")
         ]
     }
 }

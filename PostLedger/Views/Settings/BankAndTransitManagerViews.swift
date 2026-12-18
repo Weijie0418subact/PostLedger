@@ -18,6 +18,7 @@ struct BankAccountManagerView: View {
     @State private var showAddSheet = false
     @State private var editingBank: WalletAccount?
     @State private var deletingBank: WalletAccount?
+    @State private var permanentDeleteHiddenBank: WalletAccount?
 
     private var activeBanks: [WalletAccount] {
         wallets
@@ -25,9 +26,15 @@ struct BankAccountManagerView: View {
             .sorted { ($0.orderIndex, $0.createdAt) < ($1.orderIndex, $1.createdAt) }
     }
 
+    private var hiddenBanks: [WalletAccount] {
+        wallets
+            .filter { $0.walletType == .bank && !$0.showsOnDashboard }
+            .sorted { ($0.orderIndex, $0.createdAt) < ($1.orderIndex, $1.createdAt) }
+    }
+
     var body: some View {
         List {
-            if activeBanks.isEmpty {
+            if activeBanks.isEmpty && hiddenBanks.isEmpty {
                 Section {
                     ContentUnavailableView(
                         "目前尚未新增銀行帳戶",
@@ -35,8 +42,8 @@ struct BankAccountManagerView: View {
                         description: Text("點擊右上角「＋」新增郵局或常用銀行帳戶後，才會顯示在總覽主畫面。")
                     )
                 }
-            } else {
-                Section("已啟用的銀行帳戶（顯示於總覽主畫面）") {
+            } else if !activeBanks.isEmpty {
+                Section("顯示於總覽的銀行帳戶") {
                     ForEach(activeBanks) { bank in
                         let balance = WalletBalanceService.balance(
                             for: bank,
@@ -79,11 +86,65 @@ struct BankAccountManagerView: View {
                             Button(role: .destructive) {
                                 deletingBank = bank
                             } label: {
-                                Label("刪除", systemImage: "trash")
+                                Label("移除", systemImage: "trash")
                             }
                             .tint(.red)
                         }
                     }
+                }
+            }
+
+            if !hiddenBanks.isEmpty {
+                Section {
+                    ForEach(hiddenBanks) { bank in
+                        let balance = WalletBalanceService.balance(
+                            for: bank,
+                            transactions: transactions,
+                            allWallets: wallets
+                        )
+                        HStack(spacing: 10) {
+                            Button {
+                                editingBank = bank
+                            } label: {
+                                HStack {
+                                    Image(systemName: "eye.slash.circle.fill")
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 28)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(bank.name)
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(.secondary)
+                                        Text("帳面餘額：\(CurrencyFormatter.format(balance))")
+                                            .font(.caption)
+                                            .foregroundStyle(.tertiary)
+                                    }
+                                    Spacer()
+                                }
+                            }
+                            .buttonStyle(.plain)
+
+                            Button("恢復顯示") {
+                                bank.isVisibleOnDashboard = true
+                                if activeBanks.isEmpty {
+                                    bank.isShortcutTarget = true
+                                }
+                                try? modelContext.save()
+                            }
+                            .font(.caption.weight(.semibold))
+                            .buttonStyle(.bordered)
+                            .tint(themeManager.buttonColor)
+                        }
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Button(role: .destructive) {
+                                permanentDeleteHiddenBank = bank
+                            } label: {
+                                Label("永久刪除", systemImage: "trash")
+                            }
+                            .tint(.red)
+                        }
+                    }
+                } header: {
+                    Text("已從總覽隱藏（保留歷史帳目，不計入總資產）")
                 }
             }
             Section("捷徑自動收錄（郵局／中信／永豐）") {
@@ -108,13 +169,13 @@ struct BankAccountManagerView: View {
         .sheet(isPresented: $showAddSheet) {
             BankEditorSheet(
                 existingBank: nil,
-                otherBanks: activeBanks
+                otherBanks: wallets.filter { $0.walletType == .bank }
             )
         }
         .sheet(item: $editingBank) { bank in
             BankEditorSheet(
                 existingBank: bank,
-                otherBanks: activeBanks.filter { $0.id != bank.id }
+                otherBanks: wallets.filter { $0.walletType == .bank && $0.id != bank.id }
             )
         }
         .alert("移除銀行帳戶", isPresented: Binding(
@@ -122,7 +183,7 @@ struct BankAccountManagerView: View {
             set: { if !$0 { deletingBank = nil } }
         )) {
             Button("取消", role: .cancel) { deletingBank = nil }
-            Button("僅從主畫面隱藏（保留歷史明細）") {
+            Button("從總覽隱藏（保留歷史帳目，可隨時恢復）") {
                 if let bank = deletingBank {
                     bank.isVisibleOnDashboard = false
                     bank.isShortcutTarget = false
@@ -132,22 +193,38 @@ struct BankAccountManagerView: View {
             }
             Button("永久刪除帳戶與其明細", role: .destructive) {
                 if let bank = deletingBank {
-                    permanentlyDeleteBank(bank)
+                    WalletBalanceService.permanentlyDeleteWallet(
+                        bank,
+                        allWallets: wallets,
+                        allTransactions: transactions,
+                        in: modelContext
+                    )
                 }
                 deletingBank = nil
             }
             .tint(.red)
         } message: {
-            Text("您可以選擇僅隱藏「\(deletingBank?.name ?? "")」以保留歷史明細，或永久刪除該帳戶與關聯交易。")
+            Text("您可以選擇隱藏「\(deletingBank?.name ?? "")」以保留歷史帳目（日後可於本頁下方隨時恢復顯示），或永久刪除該帳戶與關聯交易。")
         }
-    }
-
-    private func permanentlyDeleteBank(_ bank: WalletAccount) {
-        for tx in transactions where WalletBalanceService.matches(transaction: tx, wallet: bank, allWallets: wallets) {
-            modelContext.delete(tx)
+        .alert("永久刪除已隱藏銀行帳戶？", isPresented: Binding(
+            get: { permanentDeleteHiddenBank != nil },
+            set: { if !$0 { permanentDeleteHiddenBank = nil } }
+        )) {
+            Button("取消", role: .cancel) { permanentDeleteHiddenBank = nil }
+            Button("永久刪除帳戶與明細", role: .destructive) {
+                if let bank = permanentDeleteHiddenBank {
+                    WalletBalanceService.permanentlyDeleteWallet(
+                        bank,
+                        allWallets: wallets,
+                        allTransactions: transactions,
+                        in: modelContext
+                    )
+                }
+                permanentDeleteHiddenBank = nil
+            }
+        } message: {
+            Text("將永久刪除「\(permanentDeleteHiddenBank?.name ?? "")」及其所有歷史交易紀錄，此操作無法復原。")
         }
-        modelContext.delete(bank)
-        try? modelContext.save()
     }
 }
 
@@ -162,6 +239,7 @@ private struct BankEditorSheet: View {
     @State private var name: String
     @State private var initialBalanceText: String
     @State private var isShortcutTarget: Bool
+    @State private var isVisibleOnDashboard: Bool
 
     private let suggestions = ["中華郵政", "中國信託", "永豐銀行", "國泰世華", "台新銀行", "玉山銀行", "台灣銀行"]
 
@@ -169,8 +247,9 @@ private struct BankEditorSheet: View {
         self.existingBank = existingBank
         self.otherBanks = otherBanks
         _name = State(initialValue: existingBank?.name ?? "")
-        _initialBalanceText = State(initialValue: existingBank.map { String(format: "%.0f", $0.initialBalance) } ?? "0")
-        _isShortcutTarget = State(initialValue: existingBank?.receivesPostShortcut ?? otherBanks.isEmpty)
+        _initialBalanceText = State(initialValue: existingBank.map { CurrencyFormatter.editableString($0.initialBalance) } ?? "0")
+        _isShortcutTarget = State(initialValue: existingBank?.receivesPostShortcut ?? otherBanks.filter(\.showsOnDashboard).isEmpty)
+        _isVisibleOnDashboard = State(initialValue: existingBank?.showsOnDashboard ?? true)
     }
 
     var body: some View {
@@ -193,16 +272,21 @@ private struct BankEditorSheet: View {
                     }
                 }
 
-                Section("初始餘額與捷徑設定") {
+                Section("初始餘額與顯示設定") {
                     HStack {
                         Text("初始餘額 (NT$)")
                         TextField("0", text: $initialBalanceText)
-                            .keyboardType(.decimalPad)
+                            .keyboardType(.numbersAndPunctuation)
                             .multilineTextAlignment(.trailing)
                     }
 
-                    Toggle("設為捷徑預設匯入帳戶（未辨識銀行時使用）", isOn: $isShortcutTarget)
+                    Toggle("顯示於總覽主畫面（計入總資產）", isOn: $isVisibleOnDashboard)
                         .tint(themeManager.buttonColor)
+
+                    if isVisibleOnDashboard {
+                        Toggle("設為捷徑預設匯入帳戶（未辨識銀行時使用）", isOn: $isShortcutTarget)
+                            .tint(themeManager.buttonColor)
+                    }
                 }
             }
             .navigationTitle(existingBank == nil ? "新增銀行帳戶" : "編輯銀行帳戶")
@@ -225,27 +309,28 @@ private struct BankEditorSheet: View {
     private func saveBank() {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        let initialBalance = Double(initialBalanceText.replacingOccurrences(of: ",", with: "")) ?? 0
+        let initialBalance = CurrencyFormatter.parseAmount(initialBalanceText) ?? 0
+        let effectiveShortcut = isVisibleOnDashboard && isShortcutTarget
 
-        if isShortcutTarget {
+        if effectiveShortcut {
             for other in otherBanks {
                 other.isShortcutTarget = false
             }
         }
 
         if let existingBank {
-            existingBank.name = trimmed
+            WalletBalanceService.renameWallet(existingBank, to: trimmed, in: modelContext)
             existingBank.initialBalance = initialBalance
-            existingBank.isVisibleOnDashboard = true
-            existingBank.isShortcutTarget = isShortcutTarget
+            existingBank.isVisibleOnDashboard = isVisibleOnDashboard
+            existingBank.isShortcutTarget = effectiveShortcut
         } else {
             let nextOrder = (otherBanks.map(\.orderIndex).max() ?? -1) + 1
             let created = WalletAccount(
                 walletType: .bank,
                 name: trimmed,
                 initialBalance: initialBalance,
-                isVisibleOnDashboard: true,
-                isShortcutTarget: isShortcutTarget,
+                isVisibleOnDashboard: isVisibleOnDashboard,
+                isShortcutTarget: effectiveShortcut,
                 sortOrder: nextOrder
             )
             modelContext.insert(created)
@@ -271,10 +356,17 @@ struct CashWalletManagerView: View {
     @State private var showAddSheet = false
     @State private var editingCash: WalletAccount?
     @State private var deletingCash: WalletAccount?
+    @State private var permanentDeleteHiddenCash: WalletAccount?
 
     private var activeCashWallets: [WalletAccount] {
         wallets
             .filter { $0.walletType == .cash && $0.showsOnDashboard }
+            .sorted { ($0.orderIndex, $0.createdAt) < ($1.orderIndex, $1.createdAt) }
+    }
+
+    private var hiddenCashWallets: [WalletAccount] {
+        wallets
+            .filter { $0.walletType == .cash && !$0.showsOnDashboard }
             .sorted { ($0.orderIndex, $0.createdAt) < ($1.orderIndex, $1.createdAt) }
     }
 
@@ -313,16 +405,69 @@ struct CashWalletManagerView: View {
                             Button(role: .destructive) {
                                 deletingCash = cash
                             } label: {
-                                Label("刪除", systemImage: "trash")
+                                Label("移除", systemImage: "trash")
                             }
                             .tint(.red)
                         }
                     }
                 }
             } header: {
-                Text("已啟用的現金袋（主頁左右滑動快速切換）")
+                Text("顯示於總覽的現金袋（左右滑動快速切換）")
             } footer: {
                 Text("可自由新增多個現金袋（例如「鈔票袋」、「零錢袋」、「備用金」），原有「現金」帳戶與歷史紀錄會完整保留且自動相容。")
+            }
+
+            if !hiddenCashWallets.isEmpty {
+                Section {
+                    ForEach(hiddenCashWallets) { cash in
+                        let balance = WalletBalanceService.balance(
+                            for: cash,
+                            transactions: transactions,
+                            allWallets: wallets
+                        )
+                        HStack(spacing: 10) {
+                            Button {
+                                editingCash = cash
+                            } label: {
+                                HStack {
+                                    Image(systemName: "eye.slash.circle.fill")
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 28)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(cash.name)
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(.secondary)
+                                        Text("帳面餘額：\(CurrencyFormatter.format(balance))")
+                                            .font(.caption)
+                                            .foregroundStyle(.tertiary)
+                                    }
+                                    Spacer()
+                                }
+                            }
+                            .buttonStyle(.plain)
+
+                            Button("恢復顯示") {
+                                cash.isVisibleOnDashboard = true
+                                try? modelContext.save()
+                            }
+                            .font(.caption.weight(.semibold))
+                            .buttonStyle(.bordered)
+                            .tint(themeManager.buttonColor)
+                        }
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            if (activeCashWallets.count + hiddenCashWallets.count) > 1 {
+                                Button(role: .destructive) {
+                                    permanentDeleteHiddenCash = cash
+                                } label: {
+                                    Label("永久刪除", systemImage: "trash")
+                                }
+                                .tint(.red)
+                            }
+                        }
+                    }
+                } header: {
+                    Text("已從總覽隱藏（保留歷史帳目，不計入總資產）")
+                }
             }
         }
         .navigationTitle("現金袋管理")
@@ -337,17 +482,23 @@ struct CashWalletManagerView: View {
             }
         }
         .sheet(isPresented: $showAddSheet) {
-            CashWalletEditorSheet(existingCash: nil, existingCashWallets: activeCashWallets)
+            CashWalletEditorSheet(
+                existingCash: nil,
+                allCashWallets: wallets.filter { $0.walletType == .cash }
+            )
         }
         .sheet(item: $editingCash) { cash in
-            CashWalletEditorSheet(existingCash: cash, existingCashWallets: activeCashWallets)
+            CashWalletEditorSheet(
+                existingCash: cash,
+                allCashWallets: wallets.filter { $0.walletType == .cash }
+            )
         }
         .alert("移除現金袋", isPresented: Binding(
             get: { deletingCash != nil },
             set: { if !$0 { deletingCash = nil } }
         )) {
             Button("取消", role: .cancel) { deletingCash = nil }
-            Button("僅從主畫面隱藏（保留歷史明細）") {
+            Button("從總覽隱藏（保留歷史帳目，可隨時恢復）") {
                 if let cash = deletingCash {
                     cash.isVisibleOnDashboard = false
                     try? modelContext.save()
@@ -356,17 +507,37 @@ struct CashWalletManagerView: View {
             }
             Button("永久刪除現金袋與其明細", role: .destructive) {
                 if let cash = deletingCash {
-                    for tx in transactions where WalletBalanceService.matches(transaction: tx, wallet: cash, allWallets: wallets) {
-                        modelContext.delete(tx)
-                    }
-                    modelContext.delete(cash)
-                    try? modelContext.save()
+                    WalletBalanceService.permanentlyDeleteWallet(
+                        cash,
+                        allWallets: wallets,
+                        allTransactions: transactions,
+                        in: modelContext
+                    )
                 }
                 deletingCash = nil
             }
             .tint(.red)
         } message: {
-            Text("您可以選擇僅隱藏「\(deletingCash?.name ?? "")」以保留歷史明細，或永久刪除該現金袋與關聯紀錄。")
+            Text("您可以選擇隱藏「\(deletingCash?.name ?? "")」以保留歷史帳目（日後可於本頁下方隨時恢復顯示），或永久刪除該現金袋與關聯紀錄。")
+        }
+        .alert("永久刪除已隱藏現金袋？", isPresented: Binding(
+            get: { permanentDeleteHiddenCash != nil },
+            set: { if !$0 { permanentDeleteHiddenCash = nil } }
+        )) {
+            Button("取消", role: .cancel) { permanentDeleteHiddenCash = nil }
+            Button("永久刪除現金袋與明細", role: .destructive) {
+                if let cash = permanentDeleteHiddenCash {
+                    WalletBalanceService.permanentlyDeleteWallet(
+                        cash,
+                        allWallets: wallets,
+                        allTransactions: transactions,
+                        in: modelContext
+                    )
+                }
+                permanentDeleteHiddenCash = nil
+            }
+        } message: {
+            Text("將永久刪除「\(permanentDeleteHiddenCash?.name ?? "")」及其所有歷史交易紀錄，此操作無法復原。")
         }
     }
 }
@@ -377,18 +548,26 @@ private struct CashWalletEditorSheet: View {
     @Environment(ThemeManager.self) private var themeManager
 
     let existingCash: WalletAccount?
-    let existingCashWallets: [WalletAccount]
+    let allCashWallets: [WalletAccount]
 
     @State private var name: String
     @State private var initialBalanceText: String
+    @State private var isVisibleOnDashboard: Bool
 
     private let suggestions = ["現金", "鈔票袋", "零錢袋", "備用金", "旅遊現金", "零用錢"]
 
-    init(existingCash: WalletAccount?, existingCashWallets: [WalletAccount]) {
+    private var canHideFromDashboard: Bool {
+        guard let existingCash else { return true }
+        let otherVisibleCount = allCashWallets.filter { $0.id != existingCash.id && $0.showsOnDashboard }.count
+        return otherVisibleCount >= 1
+    }
+
+    init(existingCash: WalletAccount?, allCashWallets: [WalletAccount]) {
         self.existingCash = existingCash
-        self.existingCashWallets = existingCashWallets
+        self.allCashWallets = allCashWallets
         _name = State(initialValue: existingCash?.name ?? "")
-        _initialBalanceText = State(initialValue: existingCash.map { String(format: "%.0f", $0.initialBalance) } ?? "0")
+        _initialBalanceText = State(initialValue: existingCash.map { CurrencyFormatter.editableString($0.initialBalance) } ?? "0")
+        _isVisibleOnDashboard = State(initialValue: existingCash?.showsOnDashboard ?? true)
     }
 
     var body: some View {
@@ -411,12 +590,17 @@ private struct CashWalletEditorSheet: View {
                     }
                 }
 
-                Section("初始餘額") {
+                Section("初始餘額與顯示設定") {
                     HStack {
                         Text("初始餘額 (NT$)")
                         TextField("0", text: $initialBalanceText)
-                            .keyboardType(.decimalPad)
+                            .keyboardType(.numbersAndPunctuation)
                             .multilineTextAlignment(.trailing)
+                    }
+
+                    if canHideFromDashboard {
+                        Toggle("顯示於總覽主畫面（計入總資產）", isOn: $isVisibleOnDashboard)
+                            .tint(themeManager.buttonColor)
                     }
                 }
             }
@@ -440,19 +624,20 @@ private struct CashWalletEditorSheet: View {
     private func saveCashWallet() {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        let initialBalance = Double(initialBalanceText.replacingOccurrences(of: ",", with: "")) ?? 0
+        let initialBalance = CurrencyFormatter.parseAmount(initialBalanceText) ?? 0
+        let effectiveVisible = canHideFromDashboard ? isVisibleOnDashboard : true
 
         if let existingCash {
-            existingCash.name = trimmed
+            WalletBalanceService.renameWallet(existingCash, to: trimmed, in: modelContext)
             existingCash.initialBalance = initialBalance
-            existingCash.isVisibleOnDashboard = true
+            existingCash.isVisibleOnDashboard = effectiveVisible
         } else {
-            let nextOrder = (existingCashWallets.map(\.orderIndex).max() ?? -1) + 1
+            let nextOrder = (allCashWallets.map(\.orderIndex).max() ?? -1) + 1
             let created = WalletAccount(
                 walletType: .cash,
                 name: trimmed,
                 initialBalance: initialBalance,
-                isVisibleOnDashboard: true,
+                isVisibleOnDashboard: effectiveVisible,
                 sortOrder: nextOrder
             )
             modelContext.insert(created)
@@ -606,7 +791,7 @@ private struct SubscriptionEditorSheet: View {
     init(existingRule: SubscriptionRule?) {
         self.existingRule = existingRule
         _name = State(initialValue: existingRule?.name ?? "")
-        _amountText = State(initialValue: existingRule.map { String(format: "%.0f", $0.amount) } ?? "")
+        _amountText = State(initialValue: existingRule.map { CurrencyFormatter.editableString($0.amount) } ?? "")
         _billingDay = State(initialValue: existingRule?.billingDay ?? Calendar.current.component(.day, from: .now))
         _categoryName = State(initialValue: existingRule?.categoryName ?? "娛樂／訂閱")
         _note = State(initialValue: existingRule?.note ?? "")
@@ -614,9 +799,7 @@ private struct SubscriptionEditorSheet: View {
     }
 
     private var parsedAmount: Double? {
-        guard let v = Double(amountText.replacingOccurrences(of: ",", with: "").trimmingCharacters(in: .whitespaces)),
-              v > 0 else { return nil }
-        return v
+        CurrencyFormatter.parsePositiveAmount(amountText)
     }
 
     var body: some View {
@@ -658,7 +841,7 @@ private struct SubscriptionEditorSheet: View {
                 }
 
                 Section("歸類與狀態") {
-                    Picker("自動帶入分類", selection: $categoryName) {
+                    Picker("自動帶入收支分類", selection: $categoryName) {
                         ForEach(expenseCategories) { cat in
                             Label(cat.name, systemImage: cat.icon).tag(cat.name)
                         }
@@ -862,7 +1045,7 @@ struct TransitCardEditorSheet: View {
         self.nextSortOrder = nextSortOrder
         _name = State(initialValue: existingCard?.name ?? "")
         _cardNickname = State(initialValue: existingCard?.cardNickname ?? "")
-        _balanceText = State(initialValue: existingCard.map { String(format: "%.0f", $0.balance) } ?? "0")
+        _balanceText = State(initialValue: existingCard.map { CurrencyFormatter.editableString($0.balance) } ?? "0")
         _cardNote = State(initialValue: existingCard?.cardNote ?? "")
         _customImageData = State(initialValue: existingCard?.customCardImageData)
         _selectedPresetStyle = State(initialValue: existingCard?.presetStyle ?? .random())
@@ -893,7 +1076,7 @@ struct TransitCardEditorSheet: View {
                             Text(previewDisplayTitle)
                                 .font(.headline)
                                 .foregroundStyle(.white)
-                            Text(CurrencyFormatter.format(Double(balanceText) ?? 0))
+                            Text(CurrencyFormatter.format(CurrencyFormatter.parseAmount(balanceText) ?? 0))
                                 .font(.title3.bold())
                                 .foregroundStyle(.white)
                         }
@@ -1031,7 +1214,7 @@ struct TransitCardEditorSheet: View {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         let trimmedNick = cardNickname.trimmingCharacters(in: .whitespacesAndNewlines)
-        let balance = Double(balanceText.replacingOccurrences(of: ",", with: "")) ?? 0
+        let balance = CurrencyFormatter.parseAmount(balanceText) ?? 0
 
         if let existingCard {
             existingCard.name = trimmed

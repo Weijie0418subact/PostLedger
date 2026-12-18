@@ -18,9 +18,6 @@ struct TransactionListView: View {
     @Query(sort: \WalletAccount.createdAt)
     private var wallets: [WalletAccount]
 
-    @Query
-    private var invoices: [InvoiceRecord]
-
     @State private var periodMode: LedgerPeriodMode = .month
     @State private var selectedMonthDate: Date = Self.startOfMonth(for: .now)
     @State private var selectedWeekAnchorDate: Date = .now
@@ -42,6 +39,12 @@ struct TransactionListView: View {
             .filter { $0.walletType == .cash && $0.showsOnDashboard }
             .sorted { ($0.orderIndex, $0.createdAt) < ($1.orderIndex, $1.createdAt) }
         return banks + cash
+    }
+
+    private var hiddenWallets: [WalletAccount] {
+        wallets
+            .filter { !$0.showsOnDashboard }
+            .sorted { ($0.orderIndex, $0.createdAt) < ($1.orderIndex, $1.createdAt) }
     }
 
     private var currentWeekBounds: (start: Date, endExclusive: Date, sunday: Date, weekOfYear: Int, yearForWeekOfYear: Int) {
@@ -191,7 +194,7 @@ struct TransactionListView: View {
                                     .buttonStyle(.plain)
                                     .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                                         Button(role: .destructive) {
-                                            deleteTransaction(record)
+                                            WalletBalanceService.deleteTransaction(record, in: modelContext)
                                         } label: {
                                             Label("刪除", systemImage: "trash")
                                         }
@@ -391,6 +394,16 @@ struct TransactionListView: View {
                             selectedWalletTypeFallback = nil
                         }
                     }
+                    if !hiddenWallets.isEmpty {
+                        Section("已隱藏錢包") {
+                            ForEach(hiddenWallets) { wallet in
+                                Button("\(wallet.name)（已隱藏）") {
+                                    selectedWalletAccountID = wallet.id
+                                    selectedWalletTypeFallback = nil
+                                }
+                            }
+                        }
+                    }
                 } label: {
                     Label(selectedWalletLabel, systemImage: "wallet.pass")
                         .font(.caption.weight(.medium))
@@ -472,6 +485,7 @@ struct TransactionListView: View {
     }
 
     private func compactAmount(_ value: Double) -> String {
+        guard value.isFinite else { return "$0" }
         if value >= 10000 {
             return String(format: "%.1f萬", value / 10000)
         }
@@ -534,19 +548,6 @@ struct TransactionListView: View {
     private static func startOfMonth(for date: Date) -> Date {
         let comps = Calendar.current.dateComponents([.year, .month], from: date)
         return Calendar.current.date(from: comps) ?? date
-    }
-
-    private func deleteTransaction(_ record: TransactionRecord) {
-        if let linkedInvNo = record.linkedInvoiceNumber,
-           let invoice = invoices.first(where: { $0.invoiceNumber == linkedInvNo }) {
-            invoice.status = .pending
-            invoice.importedWallet = nil
-            invoice.importedWalletAccountID = nil
-            invoice.importedWalletName = nil
-            invoice.linkedTransactionID = nil
-        }
-        modelContext.delete(record)
-        try? modelContext.save()
     }
 }
 
@@ -612,14 +613,19 @@ private struct MonthYearPickerSheet: View {
 
     @Binding var selectedMonthDate: Date
 
-    @State private var year: Int = 2026
-    @State private var month: Int = 12
+    @State private var year: Int = Calendar.current.component(.year, from: .now)
+    @State private var month: Int = Calendar.current.component(.month, from: .now)
+
+    private var yearBounds: ClosedRange<Int> {
+        let current = Calendar.current.component(.year, from: .now)
+        return (current - 15)...(current + 5)
+    }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section("選擇年月") {
-                    Stepper("年份：\(String(year)) 年", value: $year, in: 2020...2035)
+                    Stepper("年份：\(String(year)) 年", value: $year, in: yearBounds)
                     Picker("月份", selection: $month) {
                         ForEach(1...12, id: \.self) { m in
                             Text("\(m) 月").tag(m)
@@ -671,6 +677,11 @@ private struct MonthYearPickerSheet: View {
 struct TransactionRowView: View {
     @Environment(ThemeManager.self) private var themeManager
     let record: TransactionRecord
+    var maskBankSensitiveDetails: Bool = false
+
+    private var isBankMasked: Bool {
+        maskBankSensitiveDetails && record.walletType == .bank && !record.isExcludedFromIncomeExpense
+    }
 
     private var badgeColor: Color {
         if record.isExcludedFromIncomeExpense {
@@ -692,6 +703,9 @@ struct TransactionRowView: View {
     }
 
     private var displayedAmountText: String {
+        if isBankMasked {
+            return "NT$ ••••"
+        }
         if record.isExcludedFromIncomeExpense {
             return CurrencyFormatter.format(abs(record.amount))
         }
@@ -730,7 +744,8 @@ struct TransactionRowView: View {
                     }
                 }
 
-                let subtitle = [record.merchant, record.note]
+                let rawNote = (isBankMasked && record.kind == .reconciliation) ? "已隱藏餘額盤點明細" : record.note
+                let subtitle = [record.merchant, rawNote]
                     .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                     .filter { !$0.isEmpty }
                     .joined(separator: "・")

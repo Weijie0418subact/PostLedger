@@ -300,4 +300,105 @@ final class WalletBalanceAndQuarterTests: XCTestCase {
             "午餐費"
         )
     }
+
+    func testCurrencyFormatterPrecisionAndFiniteGuards() {
+        XCTAssertEqual(CurrencyFormatter.format(-1e-13), "NT$ 0")
+        XCTAssertEqual(CurrencyFormatter.format(-1e-13, showSign: true), "NT$ 0")
+        XCTAssertEqual(CurrencyFormatter.format(.nan), "NT$ 0")
+        XCTAssertEqual(CurrencyFormatter.format(.infinity), "NT$ 0")
+        XCTAssertEqual(CurrencyFormatter.editableString(12.58), "12.58")
+        XCTAssertEqual(CurrencyFormatter.editableString(260.0), "260")
+        XCTAssertNil(CurrencyFormatter.parsePositiveAmount("inf"))
+        XCTAssertNil(CurrencyFormatter.parseAmount("nan"))
+    }
+
+    @MainActor
+    func testReferentialIntegrityAndBackupRestoreRoundTrip() async throws {
+        let container = try AppContainer.makeInMemoryContainer()
+        let context = container.mainContext
+
+        let bank = WalletAccount(walletType: .bank, name: "中華郵政", initialBalance: 5000, isVisibleOnDashboard: true, isShortcutTarget: true)
+        context.insert(bank)
+
+        let inv = InvoiceRecord(
+            invoiceNumber: "AB99887766",
+            sellerName: "全家便利商店",
+            amount: 95,
+            status: .imported,
+            importedWallet: .bank,
+            importedWalletAccountID: bank.id,
+            importedWalletName: bank.name
+        )
+        context.insert(inv)
+
+        let linkedTx = TransactionRecord(
+            walletType: .bank,
+            kind: .expense,
+            amount: 95,
+            categoryName: "早餐費",
+            linkedInvoiceNumber: inv.invoiceNumber,
+            walletAccountID: bank.id,
+            walletNameSnapshot: bank.name
+        )
+        context.insert(linkedTx)
+        inv.linkedTransactionID = linkedTx.id
+
+        // Renaming wallet updates historical snapshots
+        WalletBalanceService.renameWallet(bank, to: "郵局主帳戶", in: context)
+        XCTAssertEqual(linkedTx.walletNameSnapshot, "郵局主帳戶")
+        XCTAssertEqual(inv.importedWalletName, "郵局主帳戶")
+
+        // Deleting transaction resets linked invoice back to pending
+        WalletBalanceService.deleteTransaction(linkedTx, in: context)
+        XCTAssertEqual(inv.status, .pending)
+        XCTAssertNil(inv.linkedTransactionID)
+
+        // Transfer group deletion removes both legs AND the interbank fee record
+        let groupID = UUID()
+        let outLeg = TransactionRecord(walletType: .bank, kind: .transfer, amount: -1000, categoryName: "錢包互轉", walletAccountID: bank.id, transferGroupID: groupID)
+        let inLeg = TransactionRecord(walletType: .cash, kind: .transfer, amount: 1000, categoryName: "錢包互轉", transferGroupID: groupID)
+        let feeLeg = TransactionRecord(walletType: .bank, kind: .expense, amount: 5, categoryName: "手續費／稅金", walletAccountID: bank.id, transferGroupID: groupID)
+        context.insert(outLeg)
+        context.insert(inLeg)
+        context.insert(feeLeg)
+        try context.save()
+
+        let beforeDelete = try context.fetch(FetchDescriptor<TransactionRecord>())
+        WalletBalanceService.deleteTransferGroup(anchor: outLeg, allTransactions: beforeDelete, in: context)
+        let afterDelete = try context.fetch(FetchDescriptor<TransactionRecord>())
+        XCTAssertFalse(afterDelete.contains(where: { $0.transferGroupID == groupID }))
+
+        // Backup & Restore round-trip (JSON + Merge idempotency + Overwrite + CSV)
+        let sampleExpense = TransactionRecord(walletType: .bank, kind: .expense, amount: 260, categoryName: "娛樂／訂閱", merchant: "Disney+", walletAccountID: bank.id, walletNameSnapshot: bank.name)
+        let transit = TransitCard(name: "悠遊卡", balance: 350, cardNickname: "TPASS")
+        let sub = SubscriptionRule(name: "Disney+", amount: 260, billingDay: 16)
+        context.insert(sampleExpense)
+        context.insert(transit)
+        context.insert(sub)
+        try context.save()
+
+        let data = try BackupService.shared.exportArchiveData(context: context)
+        let decoded = try BackupService.shared.decodeArchive(from: data)
+        XCTAssertEqual(decoded.metadata.schemaVersion, 3)
+
+        // Merge into same DB adds 0 duplicates
+        let mergeReport = try await BackupService.shared.restore(archive: decoded, mode: .merge, in: context, applyPreferences: false)
+        XCTAssertEqual(mergeReport.transactionsAdded, 0)
+        XCTAssertEqual(mergeReport.invoicesAdded, 0)
+
+        // Overwrite into a brand-new container restores exact counts
+        let destContainer = try AppContainer.makeInMemoryContainer()
+        let overwriteReport = try await BackupService.shared.restore(
+            archive: decoded,
+            mode: .overwrite,
+            in: destContainer.mainContext,
+            applyPreferences: false
+        )
+        XCTAssertEqual(overwriteReport.transactionsAdded, 1)
+        XCTAssertEqual(overwriteReport.transitCardsAdded, 1)
+        XCTAssertEqual(overwriteReport.subscriptionsAdded, 1)
+
+        let csv = BackupService.shared.exportTransactionsCSV(context: destContainer.mainContext)
+        XCTAssertTrue(csv.contains("Disney+"))
+    }
 }

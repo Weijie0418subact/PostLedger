@@ -22,17 +22,38 @@ struct SettingsView: View {
     @State private var currentAppIcon: AlternateAppIconOption = .from(
         alternateIconName: UIApplication.shared.alternateIconName
     )
+    @State private var backupService = BackupService.shared
 
     private var activeBankCount: Int {
         wallets.filter { $0.walletType == .bank && $0.showsOnDashboard }.count
+    }
+
+    private var hiddenBankCount: Int {
+        wallets.filter { $0.walletType == .bank && !$0.showsOnDashboard }.count
     }
 
     private var activeCashCount: Int {
         wallets.filter { $0.walletType == .cash && $0.showsOnDashboard }.count
     }
 
+    private var hiddenCashCount: Int {
+        wallets.filter { $0.walletType == .cash && !$0.showsOnDashboard }.count
+    }
+
     private var activeSubscriptionCount: Int {
         subscriptions.filter(\.isEnabled).count
+    }
+
+    private var bankCountSummary: String {
+        if activeBankCount == 0 && hiddenBankCount == 0 { return "無" }
+        if hiddenBankCount > 0 { return "\(activeBankCount) 個（隱藏 \(hiddenBankCount)）" }
+        return "\(activeBankCount) 個"
+    }
+
+    private var cashCountSummary: String {
+        if activeCashCount == 0 && hiddenCashCount == 0 { return "無" }
+        if hiddenCashCount > 0 { return "\(activeCashCount) 個（隱藏 \(hiddenCashCount)）" }
+        return "\(activeCashCount) 個"
     }
 
     var body: some View {
@@ -40,14 +61,14 @@ struct SettingsView: View {
 
         NavigationStack {
             Form {
-                Section("資產與卡片管理") {
+                Section("資產與帳戶管理") {
                     NavigationLink {
                         BankAccountManagerView()
                     } label: {
                         HStack {
                             Label("銀行帳戶管理", systemImage: "building.columns.fill")
                             Spacer()
-                            Text(activeBankCount == 0 ? "無" : "\(activeBankCount) 個")
+                            Text(bankCountSummary)
                                 .foregroundStyle(.secondary)
                         }
                     }
@@ -58,7 +79,7 @@ struct SettingsView: View {
                         HStack {
                             Label("現金袋管理", systemImage: "banknote.fill")
                             Spacer()
-                            Text(activeCashCount == 0 ? "無" : "\(activeCashCount) 個")
+                            Text(cashCountSummary)
                                 .foregroundStyle(.secondary)
                         }
                     }
@@ -67,7 +88,7 @@ struct SettingsView: View {
                         TransitCardManagerView()
                     } label: {
                         HStack {
-                            Label("電子票證（悠遊卡）管理", systemImage: "creditcard.and.123")
+                            Label("電子票證管理", systemImage: "creditcard.and.123")
                             Spacer()
                             Text(transitCards.isEmpty ? "無" : "\(transitCards.count) 張")
                                 .foregroundStyle(.secondary)
@@ -86,7 +107,25 @@ struct SettingsView: View {
                     }
                 }
 
-                Section("外觀與分類") {
+                Section {
+                    NavigationLink {
+                        BackupAndRestoreView()
+                    } label: {
+                        HStack {
+                            Label("備份與還原", systemImage: "icloud.and.arrow.up.fill")
+                            Spacer()
+                            Text(backupService.hasConfiguredICloudDestination ? "iCloud 已就緒" : "iCloud・匯出／匯入")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                } header: {
+                    Text("備份與資料管理")
+                } footer: {
+                    Text("支援 iCloud 雲端備份、完整 JSON 資料無損匯出／匯入與 Excel 相容 CSV 明細報表。")
+                }
+
+                Section("外觀與分類設定") {
                     NavigationLink {
                         AppIconPickerView()
                     } label: {
@@ -119,22 +158,15 @@ struct SettingsView: View {
                     NavigationLink {
                         CategoryManagerView()
                     } label: {
-                        Label("消費與收入項目管理", systemImage: "square.grid.2x2.fill")
-                    }
-
-                    if developerModeEnabled {
-                        NavigationLink {
-                            ShortcutGuideAndTesterView()
-                        } label: {
-                            Label("銀行通知捷徑教學與測試（郵局／中信／永豐）", systemImage: "bolt.badge.checkmark.fill")
-                        }
+                        Label("收支分類管理", systemImage: "square.grid.2x2.fill")
                     }
                 }
 
                 Section {
-                    Toggle("開啟每日晚間記帳提醒", isOn: $reminder.isEnabled)
+                    Toggle("開啟每日記帳提醒", isOn: $reminder.isEnabled)
                         .tint(themeManager.buttonColor)
                         .onChange(of: reminder.isEnabled) { _, _ in
+                            guard !reminderManager.isBatchUpdating else { return }
                             Task { await reminderManager.requestAndSyncSchedule() }
                         }
 
@@ -145,6 +177,7 @@ struct SettingsView: View {
                             displayedComponents: [.hourAndMinute]
                         )
                         .onChange(of: reminder.reminderDate) { _, _ in
+                            guard !reminderManager.isBatchUpdating else { return }
                             Task { await reminderManager.scheduleDailyReminder() }
                         }
 
@@ -167,12 +200,18 @@ struct SettingsView: View {
                             .foregroundStyle(.secondary)
                     }
                 } header: {
-                    Text("每日消費提醒（預設 21:00）")
+                    Text(reminder.isEnabled ? "每日記帳提醒（目前 \(reminder.formattedTime)）" : "每日記帳提醒（已關閉）")
                 } footer: {
-                    Text("每天晚上 9:00 推播提醒您輸入當日現金與銀行消費，並檢查尚未處理的載具發票。")
+                    Text("按設定時間自動推播提醒您記錄當日現金與銀行收支，並核對尚未處理的載具發票。")
                 }
 
-                Section("進階與測試") {
+                Section("自動化與進階工具") {
+                    NavigationLink {
+                        ShortcutGuideAndTesterView()
+                    } label: {
+                        Label("銀行通知捷徑設定與測試", systemImage: "bolt.badge.checkmark.fill")
+                    }
+
                     NavigationLink {
                         DeveloperModeSettingsView()
                     } label: {
@@ -388,7 +427,7 @@ struct ShortcutGuideAndTesterView: View {
                 .padding(.vertical, 4)
             }
 
-            Section("iOS 27 捷徑自動化設定步驟") {
+            Section("iOS 捷徑自動化設定步驟") {
                 VStack(alignment: .leading, spacing: 8) {
                     stepRow(1, "在「行動郵局」、「中國信託 Home Bank」或「永豐行動銀行／DAWHO」App 中開啟帳務異動／刷卡消費推播通知。")
                     stepRow(2, "打開 iPhone 內建「捷徑」App → 切換至「自動化」分頁 → 點右上角「＋」。")
@@ -571,6 +610,7 @@ struct CategoryManagerView: View {
     private var categories: [CategoryItem]
 
     @State private var showAddSheet = false
+    @State private var editingCategory: CategoryItem?
 
     private var expenseCategories: [CategoryItem] {
         categories.filter { !$0.isIncome && !$0.archived }
@@ -582,7 +622,7 @@ struct CategoryManagerView: View {
 
     var body: some View {
         List {
-            Section("支出項目（標示「交通」者會納入每月與假1/上/假2/下統計）") {
+            Section("支出分類（標示「交通」者會納入每月與假1/上/假2/下統計）") {
                 ForEach(expenseCategories) { item in
                     categoryRow(item)
                         .swipeActions(edge: .trailing) {
@@ -599,7 +639,7 @@ struct CategoryManagerView: View {
                 }
             }
 
-            Section("收入項目") {
+            Section("收入分類") {
                 ForEach(incomeCategories) { item in
                     categoryRow(item)
                         .swipeActions(edge: .trailing) {
@@ -616,7 +656,7 @@ struct CategoryManagerView: View {
                 }
             }
         }
-        .navigationTitle("消費項目管理")
+        .navigationTitle("收支分類管理")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {
@@ -628,12 +668,24 @@ struct CategoryManagerView: View {
             }
         }
         .sheet(isPresented: $showAddSheet) {
-            AddCategorySheet(nextSortOrder: (categories.map(\.sortOrder).max() ?? 50) + 1)
+            CategoryEditorSheet(
+                existingCategory: nil,
+                allCategories: categories,
+                nextSortOrder: (categories.map(\.sortOrder).max() ?? 50) + 1
+            )
+        }
+        .sheet(item: $editingCategory) { cat in
+            CategoryEditorSheet(
+                existingCategory: cat,
+                allCategories: categories,
+                nextSortOrder: cat.sortOrder
+            )
         }
     }
 
+    @ViewBuilder
     private func categoryRow(_ item: CategoryItem) -> some View {
-        HStack(spacing: 12) {
+        let rowContent = HStack(spacing: 12) {
             Image(systemName: item.icon)
                 .foregroundStyle(themeManager.primaryColor)
                 .frame(width: 26)
@@ -648,21 +700,46 @@ struct CategoryManagerView: View {
                     .foregroundStyle(.orange)
                     .clipShape(Capsule())
             }
+            if !item.isSystemDefault {
+                Text("自訂")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                Image(systemName: "chevron.right")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
+        }
+
+        if item.isSystemDefault {
+            rowContent
+        } else {
+            Button {
+                editingCategory = item
+            } label: {
+                rowContent
+            }
+            .buttonStyle(.plain)
         }
     }
 }
 
-private struct AddCategorySheet: View {
+private struct CategoryEditorSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @Environment(ThemeManager.self) private var themeManager
 
+    let existingCategory: CategoryItem?
+    let allCategories: [CategoryItem]
     let nextSortOrder: Int
 
-    @State private var name = ""
-    @State private var isIncome = false
-    @State private var isTransport = false
-    @State private var selectedIcon = "tag.fill"
+    @State private var name: String
+    @State private var isIncome: Bool
+    @State private var isTransport: Bool
+    @State private var selectedIcon: String
+
+    private static let reservedNames: Set<String> = [
+        "其他項目", "其他支出", "其他收入", "餘額校正", "校正回歸", "錢包互轉"
+    ]
 
     private let iconOptions = [
         "tag.fill", "fuelpump.fill", "train.side.front.car", "tram.fill",
@@ -671,17 +748,61 @@ private struct AddCategorySheet: View {
         "cross.case.fill", "book.fill", "gamecontroller.fill", "pawprint.fill"
     ]
 
+    init(existingCategory: CategoryItem?, allCategories: [CategoryItem], nextSortOrder: Int) {
+        self.existingCategory = existingCategory
+        self.allCategories = allCategories
+        self.nextSortOrder = nextSortOrder
+        _name = State(initialValue: existingCategory?.name ?? "")
+        _isIncome = State(initialValue: existingCategory?.isIncome ?? false)
+        _isTransport = State(initialValue: existingCategory?.isTransport ?? false)
+        _selectedIcon = State(initialValue: existingCategory?.icon ?? "tag.fill")
+    }
+
+    private var trimmedName: String {
+        name.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var duplicateOrReservedMessage: String? {
+        guard !trimmedName.isEmpty else { return nil }
+        if Self.reservedNames.contains(trimmedName) {
+            return "「\(trimmedName)」為系統保留分類名稱，請使用其他名稱。"
+        }
+        let hasCollision = allCategories.contains { cat in
+            cat.id != existingCategory?.id &&
+            !cat.archived &&
+            cat.isIncome == isIncome &&
+            cat.name.caseInsensitiveCompare(trimmedName) == .orderedSame
+        }
+        if hasCollision {
+            return "相同的\(isIncome ? "收入" : "支出")分類名稱已存在，請避免重複命名。"
+        }
+        return nil
+    }
+
+    private var canSave: Bool {
+        !trimmedName.isEmpty && duplicateOrReservedMessage == nil
+    }
+
     var body: some View {
         NavigationStack {
             Form {
-                Section("項目設定") {
-                    TextField("項目名稱（例如：夜市小吃、機車保養）", text: $name)
-                    Toggle("屬於收入項目", isOn: $isIncome)
-                        .tint(themeManager.buttonColor)
+                Section {
+                    TextField("分類名稱（例如：夜市小吃、機車保養）", text: $name)
+                    if existingCategory == nil {
+                        Toggle("屬於收入分類", isOn: $isIncome)
+                            .tint(themeManager.buttonColor)
+                    }
                     if !isIncome {
                         Toggle("計入交通費每月／季度統計", isOn: $isTransport)
                             .tint(themeManager.buttonColor)
                     }
+                    if let warning = duplicateOrReservedMessage {
+                        Text(warning)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
+                } header: {
+                    Text("分類設定")
                 }
 
                 Section("選擇圖示") {
@@ -703,31 +824,59 @@ private struct AddCategorySheet: View {
                     .padding(.vertical, 4)
                 }
             }
-            .navigationTitle("新增項目")
+            .navigationTitle(existingCategory == nil ? "新增收支分類" : "編輯收支分類")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("新增") {
-                        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !trimmed.isEmpty else { return }
-                        modelContext.insert(CategoryItem(
-                            name: trimmed,
-                            icon: selectedIcon,
-                            isIncome: isIncome,
-                            isTransport: !isIncome && isTransport,
-                            sortOrder: nextSortOrder,
-                            isSystemDefault: false
-                        ))
-                        try? modelContext.save()
-                        dismiss()
+                    Button("儲存") {
+                        saveCategory()
                     }
                     .tint(themeManager.buttonColor)
-                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(!canSave)
                 }
             }
         }
+    }
+
+    private func saveCategory() {
+        guard canSave else { return }
+        let effectiveTransport = !isIncome && isTransport
+
+        if let existingCategory {
+            let oldName = existingCategory.name
+            existingCategory.name = trimmedName
+            existingCategory.icon = selectedIcon
+            existingCategory.isTransport = effectiveTransport
+
+            // Keep historical transactions and subscription rules aligned when a custom category is updated.
+            let targetKind: TransactionKind = isIncome ? .income : .expense
+            if let allTx = try? modelContext.fetch(FetchDescriptor<TransactionRecord>()) {
+                for tx in allTx where tx.kind == targetKind && tx.categoryName == oldName {
+                    tx.categoryName = trimmedName
+                    tx.categoryIcon = selectedIcon
+                    tx.isTransport = effectiveTransport
+                }
+            }
+            if !isIncome, oldName != trimmedName,
+               let subs = try? modelContext.fetch(FetchDescriptor<SubscriptionRule>()) {
+                for sub in subs where sub.categoryName == oldName {
+                    sub.categoryName = trimmedName
+                }
+            }
+        } else {
+            modelContext.insert(CategoryItem(
+                name: trimmedName,
+                icon: selectedIcon,
+                isIncome: isIncome,
+                isTransport: effectiveTransport,
+                sortOrder: nextSortOrder,
+                isSystemDefault: false
+            ))
+        }
+        try? modelContext.save()
+        dismiss()
     }
 }

@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 
 struct WalletSummary: Sendable {
     let currentBalance: Double
@@ -54,24 +55,191 @@ struct CategoryStat: Identifiable, Sendable {
     let count: Int
 }
 
-/// Pure, testable calculations for multi-bank & Cash wallets, total assets,
-/// reconciliation deltas, and monthly / custom-quarterly transport analytics.
+/// Pure, testable calculations and centralized referential-integrity mutations
+/// for multi-bank & multi-cash wallets, total assets, reconciliation deltas, and transport analytics.
 enum WalletBalanceService {
     static let railAndBusTicketNames: Set<String> = [
         "台鐵", "高鐵", "捷運", "輕軌", "公車／客運", "車票"
     ]
 
     static func primaryBankID(in wallets: [WalletAccount]) -> UUID? {
-        let banks = wallets.filter { $0.walletType == .bank }
-        return banks.first(where: { $0.receivesPostShortcut })?.id ?? banks.first?.id
+        let banks = wallets
+            .filter { $0.walletType == .bank }
+            .sorted { ($0.orderIndex, $0.createdAt) < ($1.orderIndex, $1.createdAt) }
+        return banks.first(where: { $0.showsOnDashboard && $0.receivesPostShortcut })?.id
+            ?? banks.first(where: { $0.receivesPostShortcut })?.id
+            ?? banks.first(where: { $0.showsOnDashboard })?.id
+            ?? banks.first?.id
     }
 
     static func primaryCashID(in wallets: [WalletAccount]) -> UUID? {
         let cashWallets = wallets
             .filter { $0.walletType == .cash }
             .sorted { ($0.orderIndex, $0.createdAt) < ($1.orderIndex, $1.createdAt) }
-        return cashWallets.first?.id
+        return cashWallets.first(where: { $0.showsOnDashboard })?.id ?? cashWallets.first?.id
     }
+
+    /// Resolves the best visible wallet for Shortcut / URL quick-add, auto-creating a default wallet if none exists
+    /// so quick-add transactions never become orphaned records with `walletAccountID == nil`.
+    @MainActor
+    static func resolveOrCreateTargetWallet(
+        for walletType: WalletType,
+        in context: ModelContext
+    ) -> WalletAccount {
+        let wallets = (try? context.fetch(FetchDescriptor<WalletAccount>(
+            sortBy: [SortDescriptor(\.createdAt)]
+        ))) ?? []
+
+        if walletType == .bank {
+            let banks = wallets
+                .filter { $0.walletType == .bank }
+                .sorted { ($0.orderIndex, $0.createdAt) < ($1.orderIndex, $1.createdAt) }
+            if let target = banks.first(where: { $0.showsOnDashboard && $0.receivesPostShortcut })
+                ?? banks.first(where: { $0.showsOnDashboard })
+                ?? banks.first {
+                return target
+            }
+            let created = WalletAccount(
+                walletType: .bank,
+                name: "中華郵政",
+                initialBalance: 0,
+                isVisibleOnDashboard: true,
+                isShortcutTarget: true,
+                sortOrder: 0
+            )
+            context.insert(created)
+            return created
+        } else {
+            let cashWallets = wallets
+                .filter { $0.walletType == .cash }
+                .sorted { ($0.orderIndex, $0.createdAt) < ($1.orderIndex, $1.createdAt) }
+            if let target = cashWallets.first(where: { $0.showsOnDashboard }) ?? cashWallets.first {
+                return target
+            }
+            let created = WalletAccount(
+                walletType: .cash,
+                name: WalletType.cash.displayName,
+                initialBalance: 0,
+                isVisibleOnDashboard: true,
+                sortOrder: 0
+            )
+            context.insert(created)
+            return created
+        }
+    }
+
+    // MARK: - Centralized Referential Integrity Mutations
+
+    /// Deletes a transaction while automatically resetting any linked `InvoiceRecord` back to `.pending`
+    /// and cleaning up sibling transfer/fee records when applicable.
+    @MainActor
+    static func deleteTransaction(_ record: TransactionRecord, in context: ModelContext) {
+        unlinkInvoiceIfNeeded(for: record, in: context)
+
+        if record.kind == .transfer, let groupID = record.transferGroupID {
+            let allTx = (try? context.fetch(FetchDescriptor<TransactionRecord>())) ?? []
+            for item in allTx where item.transferGroupID == groupID {
+                unlinkInvoiceIfNeeded(for: item, in: context)
+                context.delete(item)
+            }
+        } else {
+            context.delete(record)
+        }
+        try? context.save()
+    }
+
+    /// Deletes both principal legs AND any associated interbank fee record of a wallet transfer.
+    @MainActor
+    static func deleteTransferGroup(
+        anchor: TransactionRecord,
+        allTransactions: [TransactionRecord],
+        in context: ModelContext
+    ) {
+        if let groupID = anchor.transferGroupID {
+            for record in allTransactions where record.transferGroupID == groupID {
+                unlinkInvoiceIfNeeded(for: record, in: context)
+                context.delete(record)
+            }
+        } else {
+            let oppositeSign: (TransactionRecord) -> Bool = { candidate in
+                anchor.amount < 0 ? candidate.amount > 0 : candidate.amount < 0
+            }
+            if let counterpart = allTransactions.first(where: {
+                $0.id != anchor.id &&
+                $0.kind == .transfer &&
+                oppositeSign($0) &&
+                abs(abs($0.amount) - abs(anchor.amount)) < 0.001 &&
+                abs($0.date.timeIntervalSince(anchor.date)) <= 5.0
+            }) {
+                context.delete(counterpart)
+            }
+            context.delete(anchor)
+        }
+        try? context.save()
+    }
+
+    /// Permanently deletes a wallet account and its transactions while resetting linked invoices to `.pending`.
+    @MainActor
+    static func permanentlyDeleteWallet(
+        _ wallet: WalletAccount,
+        allWallets: [WalletAccount],
+        allTransactions: [TransactionRecord],
+        in context: ModelContext
+    ) {
+        for tx in allTransactions where matches(transaction: tx, wallet: wallet, allWallets: allWallets) {
+            unlinkInvoiceIfNeeded(for: tx, in: context)
+            context.delete(tx)
+        }
+        context.delete(wallet)
+        try? context.save()
+    }
+
+    /// Updates a wallet's name and synchronizes historical transaction & invoice wallet name snapshots.
+    @MainActor
+    static func renameWallet(
+        _ wallet: WalletAccount,
+        to newName: String,
+        in context: ModelContext
+    ) {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        wallet.name = trimmed
+
+        let walletID: UUID? = wallet.id
+        let txDescriptor = FetchDescriptor<TransactionRecord>(
+            predicate: #Predicate<TransactionRecord> { $0.walletAccountID == walletID }
+        )
+        if let matchingTx = try? context.fetch(txDescriptor) {
+            for tx in matchingTx where !tx.isExcludedFromIncomeExpense {
+                tx.walletNameSnapshot = trimmed
+            }
+        }
+
+        let invDescriptor = FetchDescriptor<InvoiceRecord>(
+            predicate: #Predicate<InvoiceRecord> { $0.importedWalletAccountID == walletID }
+        )
+        if let matchingInv = try? context.fetch(invDescriptor) {
+            for inv in matchingInv {
+                inv.importedWalletName = trimmed
+            }
+        }
+    }
+
+    @MainActor
+    private static func unlinkInvoiceIfNeeded(for record: TransactionRecord, in context: ModelContext) {
+        let invoices = (try? context.fetch(FetchDescriptor<InvoiceRecord>())) ?? []
+        let recordID = record.id
+        let linkedNo = record.linkedInvoiceNumber
+        for invoice in invoices where invoice.linkedTransactionID == recordID || (linkedNo != nil && invoice.invoiceNumber == linkedNo) {
+            invoice.status = .pending
+            invoice.importedWallet = nil
+            invoice.importedWalletAccountID = nil
+            invoice.importedWalletName = nil
+            invoice.linkedTransactionID = nil
+        }
+    }
+
+    // MARK: - Balance & Analytics Calculations
 
     static func matches(
         transaction: TransactionRecord,
@@ -103,7 +271,8 @@ enum WalletBalanceService {
     ) -> Double {
         let matching = transactions.filter { matches(transaction: $0, wallet: wallet, allWallets: allWallets) }
         let net = matching.reduce(0.0) { $0 + $1.signedImpact }
-        return wallet.initialBalance + net
+        let base = wallet.initialBalance.isFinite ? wallet.initialBalance : 0
+        return base + net
     }
 
     static func summary(
@@ -114,7 +283,8 @@ enum WalletBalanceService {
         calendar: Calendar = .current
     ) -> WalletSummary {
         let matching = transactions.filter { matches(transaction: $0, wallet: wallet, allWallets: allWallets) }
-        let currentBalance = wallet.initialBalance + matching.reduce(0.0) { $0 + $1.signedImpact }
+        let base = wallet.initialBalance.isFinite ? wallet.initialBalance : 0
+        let currentBalance = base + matching.reduce(0.0) { $0 + $1.signedImpact }
 
         let targetComponents = calendar.dateComponents([.year, .month], from: referenceDate)
         let monthlyRecords = matching.filter {
@@ -124,15 +294,15 @@ enum WalletBalanceService {
 
         let monthlyIncome = monthlyRecords
             .filter(\.countsAsLedgerIncome)
-            .reduce(0.0) { $0 + abs($1.amount) }
+            .reduce(0.0) { $0 + ($1.amount.isFinite ? abs($1.amount) : 0) }
 
         let monthlyExpense = monthlyRecords
             .filter(\.countsAsLedgerExpense)
-            .reduce(0.0) { $0 + abs($1.amount) }
+            .reduce(0.0) { $0 + ($1.amount.isFinite ? abs($1.amount) : 0) }
 
         let totalReconciliation = matching
             .filter { $0.kind == .reconciliation }
-            .reduce(0.0) { $0 + $1.amount }
+            .reduce(0.0) { $0 + ($1.amount.isFinite ? $1.amount : 0) }
 
         let pendingCount = matching.filter(\.needsReview).count
 
@@ -160,7 +330,7 @@ enum WalletBalanceService {
             partial + balance(for: wallet, transactions: transactions, allWallets: wallets)
         }
 
-        let transitTotal = transitCards.reduce(0.0) { $0 + $1.balance }
+        let transitTotal = transitCards.reduce(0.0) { $0 + ($1.balance.isFinite ? $1.balance : 0) }
 
         return TotalAssetsSummary(
             total: bankTotal + cashTotal + transitTotal,
@@ -270,7 +440,7 @@ enum WalletBalanceService {
         calendar: Calendar = .current
     ) -> [CategoryStat] {
         let filtered = transactions.filter { record in
-            guard record.countsAsLedgerExpense else { return false }
+            guard record.countsAsLedgerExpense, record.amount.isFinite else { return false }
             if let walletAccountIDFilter {
                 if let wallet = allWallets.first(where: { $0.id == walletAccountIDFilter }) {
                     guard matches(transaction: record, wallet: wallet, allWallets: allWallets) else { return false }
@@ -323,7 +493,7 @@ enum WalletBalanceService {
         calendar: Calendar
     ) -> [TransactionRecord] {
         transactions.filter { record in
-            guard record.kind == .expense else { return false }
+            guard record.kind == .expense, record.amount.isFinite else { return false }
             guard record.isTransport || isTransportCategoryName(record.categoryName) else { return false }
             if let walletAccountIDFilter {
                 // Non-ledger tickets (e.g. paid by parents) belong to overall transport stats only, not a personal wallet.
@@ -341,7 +511,7 @@ enum WalletBalanceService {
         }
     }
 
-    // MARK: - Retroactive Transfer Migration (v1.3.0a)
+    // MARK: - Retroactive Transfer Migration (v1.3.0a+)
 
     /// Retroactively converts historical wallet-to-wallet transfer principal records
     /// (which previously inflated income/expense ledgers as `.expense` / `.income`)
@@ -353,7 +523,15 @@ enum WalletBalanceService {
         var candidateIDs = Set<UUID>()
 
         func isFeeRecord(_ record: TransactionRecord) -> Bool {
-            record.categoryName == "手續費／稅金" || record.note.contains("手續費")
+            if record.categoryName == "手續費／稅金" {
+                return true
+            }
+            let sanitizedNote = record.note
+                .replacingOccurrences(of: "免手續費", with: "")
+                .replacingOccurrences(of: "無手續費", with: "")
+                .replacingOccurrences(of: "0元手續費", with: "")
+                .replacingOccurrences(of: "手續費0", with: "")
+            return sanitizedNote.contains("手續費")
         }
 
         // Pass 1: Direct signature match from WalletTransferSheet in v1.0.0–v2.0.0-beta.
@@ -361,9 +539,9 @@ enum WalletBalanceService {
             guard record.kind == .expense || record.kind == .income else { continue }
             guard !isFeeRecord(record) else { continue }
 
-            let isDirectTransferMerchant = (record.merchant == "錢包互轉")
             let isTransferOutIcon = (record.kind == .expense && record.categoryIcon == "arrow.up.right.circle.fill" && record.note.hasPrefix("轉至"))
             let isTransferInIcon = (record.kind == .income && record.categoryIcon == "arrow.down.left.circle.fill" && record.note.hasPrefix("來自"))
+            let isDirectTransferMerchant = (record.merchant == "錢包互轉" && (record.note.hasPrefix("轉至") || record.note.hasPrefix("來自")))
 
             if isDirectTransferMerchant || isTransferOutIcon || isTransferInIcon {
                 candidatesToConvert.append(record)
@@ -430,7 +608,7 @@ enum WalletBalanceService {
         return candidatesToConvert.count
     }
 
-    // MARK: - Weekly Ledger Helpers (v1.3.0a)
+    // MARK: - Weekly Ledger Helpers
 
     static func mondayStartCalendar(from base: Calendar = .current) -> Calendar {
         var cal = base
@@ -454,7 +632,7 @@ enum WalletBalanceService {
         return (start, endExclusive, sunday, weekOfYear, yearForWeekOfYear)
     }
 
-    // MARK: - Transport Quick Ticket Helpers (v1.3.0a)
+    // MARK: - Transport Quick Ticket Helpers
 
     /// Parses Taiwanese discount input (e.g. "88" -> 0.88, "8.8" -> 0.88, "0.88" -> 0.88, "5" -> 0.50).
     static func parseTaiwanDiscountMultiplier(_ rawText: String) -> Double? {
@@ -462,7 +640,7 @@ enum WalletBalanceService {
             .replacingOccurrences(of: "折", with: "")
             .replacingOccurrences(of: "%", with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let value = Double(cleaned), value > 0 else { return nil }
+        guard let value = Double(cleaned), value.isFinite, value > 0 else { return nil }
         if value < 1.0 {
             return value
         } else if value < 10.0 {
@@ -481,8 +659,9 @@ enum WalletBalanceService {
         isDiscountEnabled: Bool,
         discountText: String
     ) -> Double {
-        let clampedBase = max(0, baseAmount)
-        let afterSeat = isNonReservedSeat ? max(0, clampedBase - max(0, nonReservedDeduction)) : clampedBase
+        let safeBase = baseAmount.isFinite ? max(0, baseAmount) : 0
+        let safeDeduction = nonReservedDeduction.isFinite ? max(0, nonReservedDeduction) : 0
+        let afterSeat = isNonReservedSeat ? max(0, safeBase - safeDeduction) : safeBase
         guard isDiscountEnabled, let multiplier = parseTaiwanDiscountMultiplier(discountText) else {
             return afterSeat
         }
@@ -507,7 +686,7 @@ enum WalletBalanceService {
         .filter { railAndBusTicketNames.contains($0.categoryName) }
     }
 
-    // MARK: - Meal Time Auto-Suggestion (v2.0.1)
+    // MARK: - Meal Time Auto-Suggestion
 
     /// Pre-selects Breakfast / Lunch / Dinner based on time of day when starting a new expense.
     /// - 04:00–10:59 -> 早餐費
@@ -525,7 +704,7 @@ enum WalletBalanceService {
         }
     }
 
-    // MARK: - Custom "Other" Category Resolution (v2.0.2)
+    // MARK: - Custom "Other" Category Resolution
 
     /// Returns true if the given category name represents the generic "其他項目" option
     /// (including legacy "其他支出" / "其他收入" names for seamless migration).

@@ -4,7 +4,8 @@ import Security
 enum KeychainHelper {
     private static let service = "com.postledger.app.secrets"
 
-    static func save(_ value: String, forKey key: String) {
+    @discardableResult
+    static func save(_ value: String, forKey key: String) -> Bool {
         let data = Data(value.utf8)
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -13,10 +14,12 @@ enum KeychainHelper {
         ]
         SecItemDelete(query as CFDictionary)
 
-        guard !value.isEmpty else { return }
+        guard !value.isEmpty else { return true }
         var insertQuery = query
         insertQuery[kSecValueData as String] = data
-        SecItemAdd(insertQuery as CFDictionary, nil)
+        insertQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        let status = SecItemAdd(insertQuery as CFDictionary, nil)
+        return status == errSecSuccess
     }
 
     static func load(forKey key: String) -> String? {

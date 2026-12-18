@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release Tag 名稱（例如 v2.0.2-aos、v2.0.2 或 v2.0.0）'
+        description: 'Release Tag 名稱（例如 v3.0.0、v2.0.2-aos 或 v2.0.0）'
         required: true
-        default: 'v2.0.2-aos'
+        default: 'v3.0.0'
       ios_only:
         description: '僅編譯並發布 iOS IPA（略過 Android APK）'
         type: boolean
@@ -35,6 +35,34 @@ jobs:
 
       - name: Verify Xcode toolchain
         run: xcodebuild -version
+
+      - name: Compile and run iOS unit tests (PostLedgerTests)
+        run: |
+          SIM_UDID=$(xcrun simctl list devices available -j 2>/dev/null | python3 -c "import sys,json; d=json.load(sys.stdin).get('devices',{}); ids=[x['udid'] for k,v in d.items() if 'iOS' in k for x in v if x.get('isAvailable') and 'iPhone' in x.get('name','')]; print(ids[0] if ids else '')" || echo "")
+          if [ -n "$SIM_UDID" ]; then
+            echo "Running XCTest suite on iPhone Simulator ($SIM_UDID)..."
+            xcodebuild test \
+              -project PostLedger.xcodeproj \
+              -scheme PostLedger \
+              -destination "platform=iOS Simulator,id=$SIM_UDID" \
+              -derivedDataPath build-test \
+              CODE_SIGN_STYLE=Manual \
+              CODE_SIGN_IDENTITY="" \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGNING_ALLOWED=NO
+          else
+            echo "No iOS Simulator runtime found; verifying PostLedgerTests compilation..."
+            xcodebuild build-for-testing \
+              -project PostLedger.xcodeproj \
+              -scheme PostLedger \
+              -sdk iphonesimulator \
+              -destination 'generic/platform=iOS Simulator' \
+              -derivedDataPath build-test \
+              CODE_SIGN_STYLE=Manual \
+              CODE_SIGN_IDENTITY="" \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGNING_ALLOWED=NO
+          fi
 
       - name: Build unsigned iOS Release app
         run: |
@@ -66,7 +94,7 @@ jobs:
 
   build-android:
     name: Build Android APK (AOS 2.0.2)
-    if: ${{ !(github.ref_name == 'v2.0.2' || contains(github.ref_name, 'beta') || contains(github.ref_name, 'ios') || (github.event_name == 'workflow_dispatch' && inputs.ios_only == true)) }}
+    if: ${{ !(github.ref_name == 'v3.0.0' || github.ref_name == 'v2.0.2' || contains(github.ref_name, 'beta') || contains(github.ref_name, 'ios') || (github.event_name == 'workflow_dispatch' && inputs.ios_only == true)) }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -162,7 +190,37 @@ jobs:
             fi
           fi
 
-          if [ "$TAG" = "v2.0.2-aos" ]; then
+          if [ "$TAG" = "v3.0.0" ]; then
+            RELEASE_TITLE="郵袋記帳 v3.0.0 [build10] (Stable)"
+            cat > release_notes.md <<'NOTES'
+          ## 郵袋記帳 PostLedger `v3.0.0 [build10]` (Stable 正式版)
+
+          本版本為 **iOS `v3.0.0 (Stable)` 重大架構升級與品質精煉正式版**，新增完整 **iCloud 雲端備份與資料匯出／匯入系統**、全面統一全站專業金融用詞，並深度修復紙本電子發票雙 QR 掃描、銀行推播邊界解析與多錢包資料關聯完整性問題，同時將系統相容性擴展至 **iOS 18.0 – iOS 27.0+**。
+
+          ### 📦 下載檔案
+          | 平台 | 版本號 | 檔案名稱 | 系統需求 | 安裝方式 |
+          | :--- | :--- | :--- | :--- | :--- |
+          | **iOS (Stable)** | `v3.0.0 [build10]` | `PostLedger.ipa` | iOS 18.0 – iOS 27.0+ | 透過 SideStore / AltStore / LiveContainer 側載安裝（舊版可直接覆蓋無損升級） |
+
+          ### ✨ `v3.0.0 (Stable)` 重點更新內容
+          1. **全新「備份與還原」中心（設定 → 備份與還原）**：
+             - **iCloud 雲端備份**：支援連結「iCloud 雲碟」備份資料夾（完美相容官方簽章與 SideStore／AltStore／LiveContainer 側載環境），提供**一鍵立即備份**、**每日自動 iCloud 備份**（自動保留最新 15 份自動快照）與雲端快照預覽還原。
+             - **資料匯出／匯入**：支援匯出全資料無損封裝 **`.json` 完整備份檔**（含錢包、收支明細、載具發票、電子票證自訂卡面圖片、訂閱規則與主題偏好）與 **Excel／Numbers 相容 `.csv` 收支報表**（內建 UTF-8 BOM 不亂碼）；匯入時提供備份統計預覽，可選 **「智慧合併匯入」** 或 **「完整覆蓋還原」**。
+          2. **紙本電子發票雙 QR Code 智慧掃描與財政部多編碼解析升級**：
+             - 相機掃描自動過濾右側 `**` 續頁碼並即時引導對準左側主碼，徹底解決雙 QR 同框誤判關閉視窗問題；新增相機權限引導與真機手動貼上模式。
+             - 完整對齊財政部左方 QR 規格（正確跳過 10 碼營業人自用區 `**********`、支援 UTF-8／Big5／Base64 品項解碼）與多行引號／Big5／財政部 `M|D` 格式 CSV 匯入。
+          3. **銀行推播解析引擎精準度大幅強化**：
+             - 修正無千分位餘額截斷、數字開頭商家（如 `50嵐`、`85度C`）、外幣符號（`US$`／`USD`）、跨年無年份時間（`12/31 → 01/01`）、商家與銀行撞名（如行動郵局刷「大戶屋」）、`交易訊息` 誤判利息及 `跨行轉出（免手續費）` 誤判手續費等邊界情境。
+          4. **資料關聯完整性與隱藏帳戶復原機制**：
+             - 銀行帳戶與現金袋管理新增 **「已從總覽隱藏」** 專區，支援一鍵恢復顯示；修改錢包或自訂分類名稱時自動同步更新歷史明細與發票標籤。
+             - 集中化刪除引擎：從任何頁面刪除記帳皆自動將關聯載具發票退回「待確認」；刪除錢包互轉時同步清除關聯跨行手續費紀錄。
+          5. **全站專業用詞統一、小數精度保留與隱私強化**：
+             - 統一全站術語（「收支分類」、「餘額校正」、「銀行帳戶」、「電子票證」、「財政部手機條碼」、「提款／錢包互轉」）。
+             - 修正編輯既有紀錄時小數點被強制取整與浮點數 `-NT$ 0` 顯示問題；開啟「隱藏銀行餘額」時同步遮罩主頁待確認通知原文與餘額校正快照；資料庫啟動新增自動封存容錯保護。
+
+          > **iOS 無損升級提醒**：若裝置已安裝舊版郵袋記帳（`v2.0.2` / `v2.0.1-beta` / `v2.0.0` / `v1.x`），**請勿刪除舊 App**，維持相同 Bundle ID（`com.postledger.app`）直接覆蓋安裝即可無損保留所有資料。
+          NOTES
+          elif [ "$TAG" = "v2.0.2-aos" ]; then
             RELEASE_TITLE="郵袋記帳 AOS v2.0.2 [build9]（Android 同步看齊 iOS 2.0.2）"
             cat > release_notes.md <<'NOTES'
           ## 郵袋記帳 PostLedger Android `AOS v2.0.2 [build9]`（功能全面看齊 iOS 2.0.2）

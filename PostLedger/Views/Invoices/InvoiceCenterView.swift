@@ -110,7 +110,7 @@ struct InvoiceCenterView: View {
                 }
             }
             .navigationTitle("載具發票")
-            .alert("編輯手機條碼載具", isPresented: $showBarcodeEditor) {
+            .alert("編輯財政部手機條碼", isPresented: $showBarcodeEditor) {
                 TextField("例如 /AB12345", text: $carrierDraft)
                     .textInputAutocapitalization(.characters)
                 Button("取消", role: .cancel) {}
@@ -119,11 +119,11 @@ struct InvoiceCenterView: View {
                     if Code39Encoder.isValidMobileCarrier(normalized) {
                         carrierBarcode = normalized
                     } else {
-                        statusBanner = "條碼格式錯誤：須為 / 開頭共 8 碼（例如 /AB12345）。"
+                        presentStatusBanner("條碼格式錯誤：須為 / 開頭共 8 碼（例如 /AB12345）。")
                     }
                 }
             } message: {
-                Text("輸入您的財政部手機條碼（格式：/ 後接 7 碼）。")
+                Text("輸入您的財政部手機條碼（格式：/ 後接 7 碼英數字或 . + -）。")
             }
             .alert("提示", isPresented: Binding(
                 get: { statusBanner != nil },
@@ -135,13 +135,14 @@ struct InvoiceCenterView: View {
             }
             .sheet(isPresented: $showQRScanner) {
                 InvoiceQRScannerView { scannedString in
-                    handleScannedQR(scannedString)
+                    handleScannedQR(scannedString, delayed: true)
                 }
             }
             .sheet(isPresented: $showManualInvoiceSheet) {
                 ManualInvoiceSheet { parsed in
                     let inserted = insertParsedInvoices([parsed])
-                    statusBanner = inserted > 0 ? "已新增發票 \(parsed.invoiceNumber)。" : "此發票號碼已存在。"
+                    let msg = inserted > 0 ? "已新增發票 \(parsed.invoiceNumber)。" : "此發票號碼已存在。"
+                    presentStatusBanner(msg, delayed: true)
                 }
             }
             .sheet(item: $importingInvoiceTarget) { draft in
@@ -199,7 +200,7 @@ struct InvoiceCenterView: View {
     private var carrierBarcodeCard: some View {
         VStack(spacing: 12) {
             HStack {
-                Label("手機條碼載具", systemImage: "barcode")
+                Label("財政部手機條碼", systemImage: "barcode")
                     .font(.headline)
                 Spacer()
                 Button("編輯") {
@@ -353,21 +354,33 @@ struct InvoiceCenterView: View {
                         .tint(themeManager.bankCardColor)
                     }
 
-                    Button {
-                        importingInvoiceTarget = InvoiceImportDraft(invoice: invoice, walletAccount: activeCashWallets.first)
-                    } label: {
-                        Text("入現金")
-                            .font(.caption.weight(.semibold))
+                    if !activeCashWallets.isEmpty {
+                        Button {
+                            importingInvoiceTarget = InvoiceImportDraft(invoice: invoice, walletAccount: activeCashWallets.first)
+                        } label: {
+                            Text("入現金")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(themeManager.cashCardColor)
+                    } else if activeBanks.isEmpty {
+                        Button {
+                            let fallbackWallet = WalletBalanceService.resolveOrCreateTargetWallet(for: .cash, in: modelContext)
+                            importingInvoiceTarget = InvoiceImportDraft(invoice: invoice, walletAccount: fallbackWallet)
+                        } label: {
+                            Text("發票入帳")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(themeManager.cashCardColor)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(themeManager.cashCardColor)
 
                     Spacer()
 
                     Button {
                         ignoringInvoiceTarget = invoice
                     } label: {
-                        Text("非本人付款")
+                        Text("排除發票")
                             .font(.caption)
                     }
                     .buttonStyle(.bordered)
@@ -419,14 +432,26 @@ struct InvoiceCenterView: View {
         .padding(.vertical, 4)
     }
 
-    private func handleScannedQR(_ payload: String) {
+    private func presentStatusBanner(_ message: String, delayed: Bool = false) {
+        if delayed {
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(280))
+                statusBanner = message
+            }
+        } else {
+            statusBanner = message
+        }
+    }
+
+    private func handleScannedQR(_ payload: String, delayed: Bool = false) {
         if let parsed = EInvoiceParser.parseQRCode(payload) {
             let count = insertParsedInvoices([parsed])
-            statusBanner = count > 0
+            let msg = count > 0
                 ? "已掃描匯入發票 \(parsed.invoiceNumber)（\(CurrencyFormatter.format(parsed.amount))）。"
                 : "發票 \(parsed.invoiceNumber) 已存在清單中。"
+            presentStatusBanner(msg, delayed: delayed)
         } else {
-            statusBanner = "無法解析 QR Code，請掃描電子發票證明聯左側 QR Code。"
+            presentStatusBanner("無法解析 QR Code，請掃描電子發票證明聯左側主 QR Code。", delayed: delayed)
         }
     }
 
@@ -436,17 +461,19 @@ struct InvoiceCenterView: View {
             guard let url = urls.first else { return }
             let access = url.startAccessingSecurityScopedResource()
             defer { if access { url.stopAccessingSecurityScopedResource() } }
-            guard let content = try? String(contentsOf: url, encoding: .utf8) else {
-                statusBanner = "讀取 CSV 檔案失敗，請確認檔案為 UTF-8 編碼。"
+            guard let rawData = try? Data(contentsOf: url),
+                  let content = EInvoiceParser.decodeCSVData(rawData) else {
+                presentStatusBanner("讀取 CSV 檔案失敗，請確認檔案為 UTF-8 或 Big5 編碼。", delayed: true)
                 return
             }
             let parsed = EInvoiceParser.parseCSV(content)
             let inserted = insertParsedInvoices(parsed)
-            statusBanner = parsed.isEmpty
+            let msg = parsed.isEmpty
                 ? "CSV 中找不到符合格式的發票資料。"
                 : "成功從 CSV 匯入 \(inserted) 筆新發票（共解析 \(parsed.count) 筆）。"
+            presentStatusBanner(msg, delayed: true)
         case .failure(let error):
-            statusBanner = "匯入失敗：\(error.localizedDescription)"
+            presentStatusBanner("匯入失敗：\(error.localizedDescription)", delayed: true)
         }
     }
 
@@ -612,7 +639,7 @@ private struct InvoiceToWalletSheet: View {
                         }
                     }
 
-                    Picker("消費項目", selection: $selectedCategoryID) {
+                    Picker("收支分類", selection: $selectedCategoryID) {
                         ForEach(categories) { category in
                             Label(category.name, systemImage: category.icon)
                                 .tag(UUID?.some(category.id))
@@ -621,7 +648,7 @@ private struct InvoiceToWalletSheet: View {
 
                     if let currentCat = categories.first(where: { $0.id == selectedCategoryID }),
                        WalletBalanceService.isOtherCategoryName(currentCat.name) {
-                        TextField("自訂消費項目名稱（留空維持「其他項目」）", text: $customOtherCategoryName)
+                        TextField("自訂支出分類名稱（留空維持「其他項目」）", text: $customOtherCategoryName)
                             .submitLabel(.done)
                     }
                 }
@@ -685,18 +712,18 @@ private struct ManualInvoiceSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("新增") {
                         let normalizedNo = invoiceNumber.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-                        guard let amount = Double(amountText), amount > 0 else { return }
+                        guard let amount = CurrencyFormatter.parsePositiveAmount(amountText) else { return }
                         onAdd(ParsedInvoice(
                             invoiceNumber: normalizedNo,
                             date: date,
-                            sellerName: sellerName.isEmpty ? "載具商店" : sellerName,
+                            sellerName: sellerName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "載具商店" : sellerName.trimmingCharacters(in: .whitespacesAndNewlines),
                             amount: amount,
-                            itemsSummary: itemsSummary
+                            itemsSummary: itemsSummary.trimmingCharacters(in: .whitespacesAndNewlines)
                         ))
                         dismiss()
                     }
                     .tint(themeManager.buttonColor)
-                    .disabled(!EInvoiceParser.isValidInvoiceNumber(invoiceNumber.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()) || (Double(amountText) ?? 0) <= 0)
+                    .disabled(!EInvoiceParser.isValidInvoiceNumber(invoiceNumber.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()) || CurrencyFormatter.parsePositiveAmount(amountText) == nil)
                 }
             }
         }
