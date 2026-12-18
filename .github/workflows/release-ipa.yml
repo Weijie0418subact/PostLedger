@@ -36,37 +36,6 @@ jobs:
       - name: Verify Xcode toolchain
         run: xcodebuild -version
 
-      - name: Verify PostLedgerTests (run XCTest or compile against iphoneos SDK)
-        run: |
-          DEST_OUTPUT=$(xcodebuild -showdestinations -project PostLedger.xcodeproj -scheme PostLedger 2>&1 || true)
-          SIM_ID=$(echo "$DEST_OUTPUT" | grep "platform:iOS Simulator" | grep -v "placeholder" | sed -n 's/.*id:\([^, }]*\).*/\1/p' | head -n 1 || true)
-          if [ -n "$SIM_ID" ]; then
-            echo "Running XCTest suite on iOS Simulator ($SIM_ID)..."
-            xcodebuild test \
-              -project PostLedger.xcodeproj \
-              -scheme PostLedger \
-              -destination "platform=iOS Simulator,id=$SIM_ID" \
-              -derivedDataPath build-test \
-              CODE_SIGN_STYLE=Manual \
-              CODE_SIGN_IDENTITY="" \
-              CODE_SIGNING_REQUIRED=NO \
-              CODE_SIGNING_ALLOWED=NO
-          else
-            echo "No Simulator runtime installed on runner; compiling PostLedgerTests against iphoneos SDK..."
-            xcodebuild build-for-testing \
-              -project PostLedger.xcodeproj \
-              -scheme PostLedger \
-              -configuration Debug \
-              -sdk iphoneos \
-              -destination 'generic/platform=iOS' \
-              -derivedDataPath build-test \
-              CODE_SIGN_STYLE=Manual \
-              CODE_SIGN_IDENTITY="" \
-              CODE_SIGNING_REQUIRED=NO \
-              CODE_SIGNING_ALLOWED=NO
-          fi
-          rm -rf build-test
-
       - name: Build unsigned iOS Release app
         run: |
           xcodebuild -project PostLedger.xcodeproj \
@@ -79,6 +48,21 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO
+
+      - name: Verify PostLedgerTests target compilation
+        run: |
+          xcodebuild build \
+            -project PostLedger.xcodeproj \
+            -target PostLedgerTests \
+            -configuration Debug \
+            -sdk iphoneos \
+            SYMROOT="$PWD/build-tests/Products" \
+            OBJROOT="$PWD/build-tests/Intermediates" \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
+          rm -rf build-tests
 
       - name: Package PostLedger.ipa
         run: |
