@@ -40,12 +40,12 @@ final class EInvoiceParserTests: XCTestCase {
         let legacyParsed = EInvoiceParser.parseQRCode(legacyQR)
         XCTAssertEqual(legacyParsed?.itemsSummary, "95無鉛汽油 x1")
 
-        let csv = """
+        let csv = #"""
         發票號碼,發票日期,商店名稱,總計金額,品項明細
         CD87654321,2026/12/10,全家便利商店,95,"拿鐵
         飯糰"
         EF11223344,2026/12/11,"台灣""中油""","1,250",95無鉛汽油
-        """
+        """#
         let invoices = EInvoiceParser.parseCSV(csv)
         XCTAssertEqual(invoices.count, 2)
         XCTAssertEqual(invoices[0].invoiceNumber, "CD87654321")
