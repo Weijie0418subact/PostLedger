@@ -92,4 +92,17 @@ interface PostLedgerDao {
 
     @Delete
     suspend fun deleteInvoice(invoice: InvoiceRecordEntity)
+
+    // Subscription Rules (AOS 2.0.2)
+    @Query("SELECT * FROM subscription_rules ORDER BY billingDay ASC, createdAtMillis ASC")
+    fun observeSubscriptions(): Flow<List<SubscriptionRuleEntity>>
+
+    @Query("SELECT * FROM subscription_rules ORDER BY billingDay ASC, createdAtMillis ASC")
+    suspend fun getAllSubscriptions(): List<SubscriptionRuleEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSubscription(rule: SubscriptionRuleEntity)
+
+    @Delete
+    suspend fun deleteSubscription(rule: SubscriptionRuleEntity)
 }

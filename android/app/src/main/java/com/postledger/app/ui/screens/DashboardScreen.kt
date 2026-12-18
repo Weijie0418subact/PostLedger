@@ -66,19 +66,23 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -105,6 +109,8 @@ import com.postledger.app.ui.components.TransactionEditorDialog
 import com.postledger.app.ui.components.TransactionRowItem
 import com.postledger.app.ui.theme.parseHexColor
 import com.postledger.app.viewmodel.PostLedgerViewModel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import java.io.File
 import java.time.Instant
@@ -131,12 +137,11 @@ fun DashboardScreen(viewModel: PostLedgerViewModel) {
         wallets.filter { it.walletType == WalletType.BANK && it.isVisibleOnDashboard }
             .sortedWith(compareBy<WalletAccountEntity> { it.sortOrder }.thenBy { it.createdAtMillis })
     }
-    val featuredBank = remember(activeBanks, prefs.featuredBankId) {
-        activeBanks.firstOrNull { it.id == prefs.featuredBankId }
-            ?: activeBanks.minByOrNull { it.createdAtMillis }
+    val activeCashWallets = remember(wallets) {
+        wallets.filter { it.walletType == WalletType.CASH && it.isVisibleOnDashboard }
+            .sortedWith(compareBy<WalletAccountEntity> { it.sortOrder }.thenBy { it.createdAtMillis })
     }
-    val cashWallet = remember(wallets) { wallets.firstOrNull { it.walletType == WalletType.CASH } }
-    val activeWallets = remember(activeBanks, cashWallet) { activeBanks + listOfNotNull(cashWallet) }
+    val activeWallets = remember(activeBanks, activeCashWallets) { activeBanks + activeCashWallets }
 
     val totalAssets = remember(wallets, transitCards, transactions) {
         LedgerCalculations.totalAssets(wallets, transitCards, transactions)
@@ -173,12 +178,12 @@ fun DashboardScreen(viewModel: PostLedgerViewModel) {
                             Icon(Icons.Default.Add, contentDescription = "新增", tint = buttonColor)
                         }
                         DropdownMenu(expanded = addMenuExpanded, onDismissRequest = { addMenuExpanded = false }) {
-                            if (cashWallet != null) {
+                            activeCashWallets.forEach { cash ->
                                 DropdownMenuItem(
-                                    text = { Text("記一筆「${cashWallet.name}」") },
+                                    text = { Text("記一筆「${cash.name}」") },
                                     onClick = {
                                         addMenuExpanded = false
-                                        editorInitialWallet = cashWallet
+                                        editorInitialWallet = cash
                                         showNewTxDialog = true
                                     }
                                 )
@@ -193,7 +198,7 @@ fun DashboardScreen(viewModel: PostLedgerViewModel) {
                                     }
                                 )
                             }
-                            if (activeBanks.isNotEmpty()) {
+                            if (activeWallets.size >= 2) {
                                 HorizontalDivider()
                                 DropdownMenuItem(
                                     text = { Text("提款／錢包互轉") },
@@ -246,8 +251,8 @@ fun DashboardScreen(viewModel: PostLedgerViewModel) {
                                 style = MaterialTheme.typography.bodyMedium
                             )
                             Text(
-                                text = if (prefs.hideBankBalance) "現金・${transitCards.size} 票證（已隱藏銀行）"
-                                else "含 ${activeBanks.size} 銀行・現金・${transitCards.size} 票證",
+                                text = if (prefs.hideBankBalance) "${activeCashWallets.size} 現金袋・${transitCards.size} 票證（已隱藏銀行）"
+                                else "含 ${activeBanks.size} 銀行・${activeCashWallets.size} 現金袋・${transitCards.size} 票證",
                                 color = Color.White.copy(alpha = 0.80f),
                                 fontSize = 11.sp
                             )
@@ -294,7 +299,7 @@ fun DashboardScreen(viewModel: PostLedgerViewModel) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Icon(Icons.Default.NotificationsActive, null, tint = Color(0xFFEA580C), modifier = Modifier.size(18.dp))
                                 Text(
-                                    "有 ${pendingReview.size} 筆銀行通知待確認分類",
+                                    "有 ${pendingReview.size} 筆銀行／訂閱扣款待確認",
                                     fontWeight = FontWeight.Bold,
                                     color = Color(0xFFEA580C),
                                     style = MaterialTheme.typography.bodyMedium
@@ -323,48 +328,48 @@ fun DashboardScreen(viewModel: PostLedgerViewModel) {
                 }
             }
 
-            // 2. Featured Bank Card
-            if (featuredBank != null) {
+            // 2. Swipeable Bank Accounts Carousel (with subtle haptic feedback)
+            if (activeBanks.isNotEmpty()) {
                 item {
-                    WalletDashboardCard(
-                        wallet = featuredBank,
+                    SwipeableWalletCarouselSection(
+                        groupWallets = activeBanks,
+                        savedFeaturedId = prefs.featuredBankId,
                         accent = bankColor,
                         buttonColor = if (prefs.useCustomButtonColor) buttonColor else bankColor,
                         transactions = transactions,
                         allWallets = wallets,
-                        activeBanks = activeBanks,
                         hideBankBalance = prefs.hideBankBalance,
                         onToggleHideBank = { viewModel.toggleHideBankBalance() },
-                        onSelectFeaturedBank = { viewModel.setFeaturedBank(it.id) },
-                        onQuickAdd = {
-                            editorInitialWallet = featuredBank
+                        onFeaturedChanged = { viewModel.setFeaturedBank(it.id) },
+                        onQuickAdd = { target ->
+                            editorInitialWallet = target
                             showNewTxDialog = true
                         },
-                        onReconcile = { reconcilingWallet = featuredBank },
-                        onEditInitial = { editingInitialBalanceWallet = featuredBank }
+                        onReconcile = { reconcilingWallet = it },
+                        onEditInitial = { editingInitialBalanceWallet = it }
                     )
                 }
             }
 
-            // 3. Cash Card
-            if (cashWallet != null) {
+            // 3. Swipeable Multi-Cash Wallets Carousel (with subtle haptic feedback)
+            if (activeCashWallets.isNotEmpty()) {
                 item {
-                    WalletDashboardCard(
-                        wallet = cashWallet,
+                    SwipeableWalletCarouselSection(
+                        groupWallets = activeCashWallets,
+                        savedFeaturedId = prefs.featuredCashId,
                         accent = cashColor,
                         buttonColor = if (prefs.useCustomButtonColor) buttonColor else cashColor,
                         transactions = transactions,
                         allWallets = wallets,
-                        activeBanks = emptyList(),
                         hideBankBalance = false,
                         onToggleHideBank = {},
-                        onSelectFeaturedBank = {},
-                        onQuickAdd = {
-                            editorInitialWallet = cashWallet
+                        onFeaturedChanged = { viewModel.setFeaturedCash(it.id) },
+                        onQuickAdd = { target ->
+                            editorInitialWallet = target
                             showNewTxDialog = true
                         },
-                        onReconcile = { reconcilingWallet = cashWallet },
-                        onEditInitial = { editingInitialBalanceWallet = cashWallet }
+                        onReconcile = { reconcilingWallet = it },
+                        onEditInitial = { editingInitialBalanceWallet = it }
                     )
                 }
             }
@@ -405,8 +410,8 @@ fun DashboardScreen(viewModel: PostLedgerViewModel) {
                 }
             }
 
-            // 5. Wallet Transfer Card
-            if (activeBanks.isNotEmpty()) {
+            // 5. Wallet Transfer Card (available whenever >= 2 wallets exist, including multi-cash)
+            if (activeWallets.size >= 2) {
                 item {
                     Card(
                         shape = RoundedCornerShape(16.dp),
@@ -614,16 +619,121 @@ private fun HeroAssetCol(title: String, value: String, modifier: Modifier = Modi
 }
 
 @Composable
+private fun SwipeableWalletCarouselSection(
+    groupWallets: List<WalletAccountEntity>,
+    savedFeaturedId: String,
+    accent: Color,
+    buttonColor: Color,
+    transactions: List<TransactionRecordEntity>,
+    allWallets: List<WalletAccountEntity>,
+    hideBankBalance: Boolean,
+    onToggleHideBank: () -> Unit,
+    onFeaturedChanged: (WalletAccountEntity) -> Unit,
+    onQuickAdd: (WalletAccountEntity) -> Unit,
+    onReconcile: (WalletAccountEntity) -> Unit,
+    onEditInitial: (WalletAccountEntity) -> Unit
+) {
+    if (groupWallets.size <= 1) {
+        val single = groupWallets.firstOrNull() ?: return
+        WalletDashboardCard(
+            wallet = single,
+            accent = accent,
+            buttonColor = buttonColor,
+            transactions = transactions,
+            allWallets = allWallets,
+            siblingWallets = groupWallets,
+            cardIndex = 1,
+            hideBankBalance = hideBankBalance,
+            onToggleHideBank = onToggleHideBank,
+            onSelectSibling = {},
+            onQuickAdd = { onQuickAdd(single) },
+            onReconcile = { onReconcile(single) },
+            onEditInitial = { onEditInitial(single) }
+        )
+        return
+    }
+
+    val initialPage = remember(groupWallets.map { it.id }) {
+        val idx = groupWallets.indexOfFirst { it.id == savedFeaturedId }
+        if (idx >= 0) idx else 0
+    }
+    val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { groupWallets.size })
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+
+    LaunchedEffect(pagerState, groupWallets) {
+        snapshotFlow { pagerState.currentPage }
+            .distinctUntilChanged()
+            .drop(1)
+            .collect { page ->
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                groupWallets.getOrNull(page)?.let { onFeaturedChanged(it) }
+            }
+    }
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        HorizontalPager(
+            state = pagerState,
+            pageSpacing = 12.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) { page ->
+            val wallet = groupWallets.getOrNull(page) ?: return@HorizontalPager
+            WalletDashboardCard(
+                wallet = wallet,
+                accent = accent,
+                buttonColor = buttonColor,
+                transactions = transactions,
+                allWallets = allWallets,
+                siblingWallets = groupWallets,
+                cardIndex = page + 1,
+                hideBankBalance = hideBankBalance,
+                onToggleHideBank = onToggleHideBank,
+                onSelectSibling = { target ->
+                    val targetIdx = groupWallets.indexOfFirst { it.id == target.id }
+                    if (targetIdx >= 0) {
+                        scope.launch { pagerState.animateScrollToPage(targetIdx) }
+                    }
+                },
+                onQuickAdd = { onQuickAdd(wallet) },
+                onReconcile = { onReconcile(wallet) },
+                onEditInitial = { onEditInitial(wallet) }
+            )
+        }
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            groupWallets.forEachIndexed { idx, _ ->
+                val isCurrent = idx == pagerState.currentPage
+                Box(
+                    modifier = Modifier
+                        .height(6.dp)
+                        .width(if (isCurrent) 18.dp else 6.dp)
+                        .clip(CircleShape)
+                        .background(if (isCurrent) accent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f))
+                        .clickable { scope.launch { pagerState.animateScrollToPage(idx) } }
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun WalletDashboardCard(
     wallet: WalletAccountEntity,
     accent: Color,
     buttonColor: Color,
     transactions: List<TransactionRecordEntity>,
     allWallets: List<WalletAccountEntity>,
-    activeBanks: List<WalletAccountEntity>,
+    siblingWallets: List<WalletAccountEntity>,
+    cardIndex: Int,
     hideBankBalance: Boolean,
     onToggleHideBank: () -> Unit,
-    onSelectFeaturedBank: (WalletAccountEntity) -> Unit,
+    onSelectSibling: (WalletAccountEntity) -> Unit,
     onQuickAdd: () -> Unit,
     onReconcile: () -> Unit,
     onEditInitial: () -> Unit
@@ -654,9 +764,11 @@ private fun WalletDashboardCard(
                     Text(wallet.name, fontWeight = FontWeight.Bold, color = accent, style = MaterialTheme.typography.titleMedium)
                 }
                 Text(
-                    text = if (wallet.walletType == WalletType.BANK) {
-                        if (wallet.isShortcutTarget) "通知預設＋手動" else "銀行帳戶"
-                    } else "獨立現金袋",
+                    text = when {
+                        siblingWallets.size > 1 -> "$cardIndex/${siblingWallets.size} ・ 左右滑動"
+                        wallet.walletType == WalletType.BANK -> if (wallet.isShortcutTarget) "通知預設＋手動" else "銀行帳戶"
+                        else -> "獨立現金袋"
+                    },
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = accent,
@@ -741,7 +853,7 @@ private fun WalletDashboardCard(
                 Box {
                     OutlinedButton(
                         onClick = {
-                            if (wallet.walletType == WalletType.BANK && activeBanks.size > 1) {
+                            if (siblingWallets.size > 1) {
                                 gearExpanded = true
                             } else {
                                 onEditInitial()
@@ -752,12 +864,12 @@ private fun WalletDashboardCard(
                         Icon(Icons.Default.Settings, null, modifier = Modifier.size(18.dp))
                     }
                     DropdownMenu(expanded = gearExpanded, onDismissRequest = { gearExpanded = false }) {
-                        activeBanks.forEach { b ->
+                        siblingWallets.forEach { sibling ->
                             DropdownMenuItem(
-                                text = { Text((if (b.id == wallet.id) "✓ " else "") + b.name) },
+                                text = { Text((if (sibling.id == wallet.id) "✓ " else "") + sibling.name) },
                                 onClick = {
                                     gearExpanded = false
-                                    onSelectFeaturedBank(b)
+                                    onSelectSibling(sibling)
                                 }
                             )
                         }
@@ -789,7 +901,17 @@ private fun TransitCardCarouselStage(
     }
     val pagerState = rememberPagerState(initialPage = initialIndex, pageCount = { cards.size })
     val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
     val activeCard = cards.getOrNull(pagerState.currentPage) ?: cards.first()
+
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.currentPage }
+            .distinctUntilChanged()
+            .drop(1)
+            .collect {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            }
+    }
 
     Box(
         modifier = Modifier

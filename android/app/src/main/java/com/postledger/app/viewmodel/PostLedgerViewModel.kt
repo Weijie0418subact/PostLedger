@@ -9,6 +9,7 @@ import com.postledger.app.data.AlternateAppIconOption
 import com.postledger.app.data.CategoryItemEntity
 import com.postledger.app.data.InvoiceRecordEntity
 import com.postledger.app.data.InvoiceStatus
+import com.postledger.app.data.SubscriptionRuleEntity
 import com.postledger.app.data.SupportedShortcutBank
 import com.postledger.app.data.TransactionKind
 import com.postledger.app.data.TransactionRecordEntity
@@ -55,6 +56,9 @@ class PostLedgerViewModel(application: Application) : AndroidViewModel(applicati
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val invoices: StateFlow<List<InvoiceRecordEntity>> = dao.observeInvoices()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val subscriptions: StateFlow<List<SubscriptionRuleEntity>> = dao.observeSubscriptions()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val prefsState: StateFlow<AppPrefsState> = prefs.state
@@ -128,6 +132,98 @@ class PostLedgerViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             dao.deleteTransactionsForWallet(wallet.id)
             dao.deleteWallet(wallet)
+        }
+    }
+
+    fun saveCashWallet(existing: WalletAccountEntity?, name: String, initialBalance: Double) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            if (existing != null) {
+                dao.upsertWallet(
+                    existing.copy(
+                        name = trimmed,
+                        initialBalance = initialBalance,
+                        isVisibleOnDashboard = true
+                    )
+                )
+            } else {
+                val all = dao.getAllWallets()
+                val nextOrder = (all.filter { it.walletType == WalletType.CASH }.maxOfOrNull { it.sortOrder } ?: -1) + 1
+                dao.upsertWallet(
+                    WalletAccountEntity(
+                        walletTypeRaw = WalletType.CASH.rawValue,
+                        name = trimmed,
+                        initialBalance = initialBalance,
+                        isVisibleOnDashboard = true,
+                        sortOrder = nextOrder
+                    )
+                )
+            }
+        }
+    }
+
+    fun hideCashWallet(wallet: WalletAccountEntity) {
+        viewModelScope.launch {
+            val visibleCash = dao.getAllWallets().filter { it.walletType == WalletType.CASH && it.isVisibleOnDashboard }
+            if (visibleCash.size <= 1) {
+                showMessage("至少須保留一個現金袋。")
+                return@launch
+            }
+            dao.upsertWallet(wallet.copy(isVisibleOnDashboard = false))
+        }
+    }
+
+    // MARK: - Subscription Rules
+
+    fun saveSubscription(
+        existing: SubscriptionRuleEntity?,
+        name: String,
+        amount: Double,
+        billingDay: Int,
+        categoryName: String,
+        note: String,
+        isEnabled: Boolean
+    ) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty() || amount <= 0.0) return
+        val clampedDay = billingDay.coerceIn(1, 31)
+        viewModelScope.launch {
+            if (existing != null) {
+                dao.upsertSubscription(
+                    existing.copy(
+                        name = trimmed,
+                        amount = abs(amount),
+                        billingDay = clampedDay,
+                        categoryName = categoryName,
+                        note = note.trim(),
+                        isEnabled = isEnabled
+                    )
+                )
+            } else {
+                dao.upsertSubscription(
+                    SubscriptionRuleEntity(
+                        name = trimmed,
+                        amount = abs(amount),
+                        billingDay = clampedDay,
+                        categoryName = categoryName,
+                        note = note.trim(),
+                        isEnabled = isEnabled
+                    )
+                )
+            }
+        }
+    }
+
+    fun toggleSubscription(rule: SubscriptionRuleEntity, enabled: Boolean) {
+        viewModelScope.launch {
+            dao.upsertSubscription(rule.copy(isEnabled = enabled))
+        }
+    }
+
+    fun deleteSubscription(rule: SubscriptionRuleEntity) {
+        viewModelScope.launch {
+            dao.deleteSubscription(rule)
         }
     }
 
@@ -389,7 +485,12 @@ class PostLedgerViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun importInvoiceToWallet(invoice: InvoiceRecordEntity, wallet: WalletAccountEntity, category: CategoryItemEntity) {
+    fun importInvoiceToWallet(
+        invoice: InvoiceRecordEntity,
+        wallet: WalletAccountEntity,
+        category: CategoryItemEntity,
+        resolvedCategoryName: String = category.name
+    ) {
         viewModelScope.launch {
             val txId = UUID.randomUUID().toString()
             val tx = TransactionRecordEntity(
@@ -398,7 +499,7 @@ class PostLedgerViewModel(application: Application) : AndroidViewModel(applicati
                 kindRaw = TransactionKind.EXPENSE.rawValue,
                 amount = invoice.amount,
                 dateMillis = invoice.dateMillis,
-                categoryName = category.name,
+                categoryName = resolvedCategoryName,
                 categoryIcon = category.iconKey,
                 isTransport = category.isTransport,
                 note = if (invoice.itemsSummary.isEmpty()) "發票 ${invoice.invoiceNumber}" else "${invoice.itemsSummary}（${invoice.invoiceNumber}）",
@@ -468,6 +569,8 @@ class PostLedgerViewModel(application: Application) : AndroidViewModel(applicati
             val msg = when {
                 outcome == null -> "無法從通知內容解析出金額，請確認內文包含數字金額。"
                 outcome.wasDuplicate -> "相同通知已在 2 分鐘內匯入過，已自動略過。"
+                outcome.matchedSubscriptionName != null ->
+                    "已寫入「${outcome.record.displayWalletBadge}」並自動帶入訂閱「${outcome.matchedSubscriptionName} 訂閱費」${CurrencyFormatter.format(outcome.record.amount)}（已標記待確認）"
                 else -> "已寫入「${outcome.record.displayWalletBadge}」：${outcome.record.kind.displayName} ${CurrencyFormatter.format(outcome.record.amount)}（${outcome.record.categoryName}）"
             }
             onFinished(msg)
@@ -499,8 +602,7 @@ class PostLedgerViewModel(application: Application) : AndroidViewModel(applicati
                 val walletType = WalletType.fromRaw(uri.getQueryParameter("wallet") ?: "cash")
                 val rawKind = TransactionKind.fromRaw(uri.getQueryParameter("kind") ?: "expense")
                 val kind = if (rawKind == TransactionKind.INCOME) TransactionKind.INCOME else TransactionKind.EXPENSE
-                val categoryName = uri.getQueryParameter("category")
-                    ?: if (kind == TransactionKind.INCOME) "其他收入" else "其他支出"
+                val categoryName = uri.getQueryParameter("category") ?: "其他項目"
                 val note = uri.getQueryParameter("note").orEmpty()
                 viewModelScope.launch {
                     val allWallets = dao.getAllWallets()
@@ -508,7 +610,10 @@ class PostLedgerViewModel(application: Application) : AndroidViewModel(applicati
                         allWallets.firstOrNull { it.walletType == WalletType.BANK && it.isVisibleOnDashboard && it.isShortcutTarget }
                             ?: allWallets.firstOrNull { it.walletType == WalletType.BANK }
                     } else {
-                        allWallets.firstOrNull { it.walletType == WalletType.CASH }
+                        allWallets.filter { it.walletType == WalletType.CASH && it.isVisibleOnDashboard }
+                            .sortedWith(compareBy<WalletAccountEntity> { it.sortOrder }.thenBy { it.createdAtMillis })
+                            .firstOrNull()
+                            ?: allWallets.firstOrNull { it.walletType == WalletType.CASH }
                     }
                     val matchedCat = dao.getAllCategories().firstOrNull { it.name == categoryName }
                     val record = TransactionRecordEntity(
@@ -539,12 +644,20 @@ class PostLedgerViewModel(application: Application) : AndroidViewModel(applicati
         prefs.update { it.copy(featuredBankId = bankId) }
     }
 
+    fun setFeaturedCash(cashId: String) {
+        prefs.update { it.copy(featuredCashId = cashId) }
+    }
+
     fun setCarrierBarcode(code: String) {
         prefs.update { it.copy(carrierBarcode = code) }
     }
 
     fun setDeveloperMode(enabled: Boolean) {
         prefs.update { it.copy(developerModeEnabled = enabled) }
+    }
+
+    fun setDeveloperNotes(notes: String) {
+        prefs.update { it.copy(developerNotes = notes) }
     }
 
     fun applyThemePreset(preset: ThemePreset) {

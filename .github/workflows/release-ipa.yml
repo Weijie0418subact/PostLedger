@@ -7,14 +7,19 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release Tag 名稱（例如 v2.0.2 或 v2.0.0）'
+        description: 'Release Tag 名稱（例如 v2.0.2-aos、v2.0.2 或 v2.0.0）'
         required: true
-        default: 'v2.0.2'
+        default: 'v2.0.2-aos'
       ios_only:
         description: '僅編譯並發布 iOS IPA（略過 Android APK）'
         type: boolean
         required: false
-        default: true
+        default: false
+      android_only:
+        description: '僅編譯並發布 Android APK（略過 iOS IPA）'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write
@@ -22,6 +27,7 @@ permissions:
 jobs:
   build-ios:
     name: Build iOS IPA (Xcode 27)
+    if: ${{ !(contains(github.ref_name, 'aos') || contains(github.ref_name, 'android') || (github.event_name == 'workflow_dispatch' && inputs.android_only == true)) }}
     runs-on: xcode-27
     steps:
       - name: Checkout repository
@@ -59,7 +65,7 @@ jobs:
           path: PostLedger.ipa
 
   build-android:
-    name: Build Android APK (AOS 1.0.0)
+    name: Build Android APK (AOS 2.0.2)
     if: ${{ !(github.ref_name == 'v2.0.2' || contains(github.ref_name, 'beta') || contains(github.ref_name, 'ios') || (github.event_name == 'workflow_dispatch' && inputs.ios_only == true)) }}
     runs-on: ubuntu-latest
     steps:
@@ -106,22 +112,23 @@ jobs:
       - name: Build signed Android Release APK
         run: |
           gradle -p android assembleRelease --stacktrace
-          cp android/app/build/outputs/apk/release/app-release.apk PostLedger-AOS-1.0.0.apk
-          ls -lh PostLedger-AOS-1.0.0.apk
+          cp android/app/build/outputs/apk/release/app-release.apk PostLedger-AOS-2.0.2.apk
+          ls -lh PostLedger-AOS-2.0.2.apk
 
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: PostLedger-Android-APK
-          path: PostLedger-AOS-1.0.0.apk
+          path: PostLedger-AOS-2.0.2.apk
 
   publish-release:
     name: Publish GitHub Release
     runs-on: ubuntu-latest
     needs: [build-ios, build-android]
-    if: ${{ always() && needs.build-ios.result == 'success' && (needs.build-android.result == 'success' || needs.build-android.result == 'skipped') }}
+    if: ${{ always() && (needs.build-ios.result == 'success' || needs.build-ios.result == 'skipped') && (needs.build-android.result == 'success' || needs.build-android.result == 'skipped') && (needs.build-ios.result == 'success' || needs.build-android.result == 'success') }}
     steps:
       - name: Download iOS IPA artifact
+        if: ${{ needs.build-ios.result == 'success' }}
         uses: actions/download-artifact@v4
         with:
           name: PostLedger-iOS-IPA
@@ -155,7 +162,29 @@ jobs:
             fi
           fi
 
-          if [ "$TAG" = "v2.0.2" ]; then
+          if [ "$TAG" = "v2.0.2-aos" ]; then
+            RELEASE_TITLE="郵袋記帳 AOS v2.0.2 [build9]（Android 同步看齊 iOS 2.0.2）"
+            cat > release_notes.md <<'NOTES'
+          ## 郵袋記帳 PostLedger Android `AOS v2.0.2 [build9]`（功能全面看齊 iOS 2.0.2）
+
+          本版本為 **Android (AOS) 專屬重大同步更新**（僅編譯與發布 Android `.apk`），將 iOS `v2.0.1` 與 `v2.0.2` 全數新功能完整移植至原生 Android，雙平台正式對齊 **`v2.0.2 [build9]`**。
+
+          ### 📦 下載檔案
+          | 平台 | 版本號 | 檔案名稱 | 安裝方式 |
+          | :--- | :--- | :--- | :--- |
+          | **Android (AOS 8.0+)** | `v2.0.2 [build9]` | `PostLedger-AOS-2.0.2.apk` | 下載後直接安裝 APK（允許安裝未知來源應用程式；舊版 `AOS 1.0.0` 可直接覆蓋無損升級） |
+
+          ### ✨ 本版更新內容（全面看齊 iOS 2.0.2）
+          1. **訂閱費自動帶入（設定 → 訂閱費自動帶入）**：可自訂 `[訂閱內容] - [訂閱費用] - [訂閱日期]`（每月 1–31 日，內建 Disney+／Netflix／Spotify／iCloud+ 等快選）；搭配 Android 原生 `NotificationListenerService` 監聽銀行推播，偵測到同日同金額扣款即自動帶入「`[訂閱內容] 訂閱費`」並標記待確認。
+          2. **記帳依時間自動預選早／午／晚餐**：按「記一筆」新增支出時，依當下時間自動預選 **早餐費（04:00–10:59）**、**午餐費（11:00–15:59）** 或 **晚餐費（16:00–03:59）**，非餐飲支出可隨時改選。
+          3. **消費／收入「其他項目」可自訂輸入**：記帳或發票入帳選取「其他項目」時展開輸入欄供使用者自訂項目名稱；未輸入直接按「完成」則維持「其他項目」，並自動無損升級舊版「其他支出／其他收入」。
+          4. **多現金袋架構（相容舊版現金）**：於「設定 → 現金袋管理」支援建立多個自訂現金袋（如鈔票袋／零錢袋／備用金），既有舊現金帳目自動無損歸屬主現金袋。
+          5. **主頁銀行／現金袋／電子票證左右滑動 ＋ 微小震動回饋**：主頁銀行與現金袋改為水平滑動輪播（附頁點導覽與記憶最後錢包），且滑動 **銀行、現金袋、電子票證** 卡片皆提供細膩觸覺回饋（Haptic Feedback）。
+          6. **開發者模式靈感 Note 備忘錄**：於「設定 → 進階與開發者模式」新增本機永久儲存之開發 Note 欄位（含字數統計、插入日期、複製與清空確認）。
+          7. **設定「關於」精簡與圓角矩形版本標籤**：於「設定 → 關於郵袋記帳」與開機頁僅保留 `App 版本`，以 `v2.0.2` 搭配圓角矩形膠囊顯示 `build9`。
+          8. **Room 資料庫無損遷移 (`v1 → v2`)**：由 `AOS 1.0.0` 直接覆蓋安裝升級即可無損保留全部帳目、銀行帳戶、電子票證與發票紀錄。
+          NOTES
+          elif [ "$TAG" = "v2.0.2" ]; then
             RELEASE_TITLE="郵袋記帳 v2.0.2 [build9]（iOS 小改版更新）"
             cat > release_notes.md <<'NOTES'
           ## 郵袋記帳 PostLedger `v2.0.2 [build9]`（iOS Little Upgrade）

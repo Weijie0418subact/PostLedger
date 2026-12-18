@@ -45,8 +45,10 @@ data class AppPrefsState(
     val chartHex: String = "#157F63",
     val hideBankBalance: Boolean = false,
     val featuredBankId: String = "",
+    val featuredCashId: String = "",
     val carrierBarcode: String = "/AB12345",
     val developerModeEnabled: Boolean = false,
+    val developerNotes: String = "",
     val reminderEnabled: Boolean = true,
     val reminderHour: Int = 21,
     val reminderMinute: Int = 0,
@@ -77,8 +79,10 @@ class AppPreferences(context: Context) {
             chartHex = prefs.getString("chartHex", primary) ?: primary,
             hideBankBalance = prefs.getBoolean("hideBankBalance", false),
             featuredBankId = prefs.getString("featuredBankId", "") ?: "",
+            featuredCashId = prefs.getString("featuredCashId", "") ?: "",
             carrierBarcode = prefs.getString("carrierBarcode", "/AB12345") ?: "/AB12345",
             developerModeEnabled = prefs.getBoolean("developerModeEnabled", false),
+            developerNotes = prefs.getString("developerNotes", "") ?: "",
             reminderEnabled = prefs.getBoolean("reminderEnabled", true),
             reminderHour = prefs.getInt("reminderHour", 21),
             reminderMinute = prefs.getInt("reminderMinute", 0),
@@ -102,8 +106,10 @@ class AppPreferences(context: Context) {
             .putString("chartHex", next.chartHex)
             .putBoolean("hideBankBalance", next.hideBankBalance)
             .putString("featuredBankId", next.featuredBankId)
+            .putString("featuredCashId", next.featuredCashId)
             .putString("carrierBarcode", next.carrierBarcode)
             .putBoolean("developerModeEnabled", next.developerModeEnabled)
+            .putString("developerNotes", next.developerNotes)
             .putBoolean("reminderEnabled", next.reminderEnabled)
             .putInt("reminderHour", next.reminderHour)
             .putInt("reminderMinute", next.reminderMinute)

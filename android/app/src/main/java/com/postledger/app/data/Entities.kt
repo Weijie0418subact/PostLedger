@@ -141,3 +141,15 @@ data class InvoiceRecordEntity(
 ) {
     val status: InvoiceStatus get() = InvoiceStatus.fromRaw(statusRaw)
 }
+
+@Entity(tableName = "subscription_rules")
+data class SubscriptionRuleEntity(
+    @PrimaryKey val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val amount: Double,
+    val billingDay: Int,
+    val categoryName: String = "娛樂／訂閱",
+    val note: String = "",
+    val isEnabled: Boolean = true,
+    val createdAtMillis: Long = System.currentTimeMillis()
+)

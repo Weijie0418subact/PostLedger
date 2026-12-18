@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.postledger.app.data.AlternateAppIconOption
 import com.postledger.app.data.InvoiceStatus
+import com.postledger.app.ui.components.AppVersionBadgeRow
 import com.postledger.app.ui.screens.AnalyticsScreen
 import com.postledger.app.ui.screens.DashboardScreen
 import com.postledger.app.ui.screens.InvoicesScreen
@@ -204,11 +205,11 @@ private fun PostLedgerRoot(viewModel: PostLedgerViewModel) {
                     Text("郵袋記帳", fontSize = 24.sp, fontWeight = FontWeight.Bold)
                     Text("PostLedger", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(48.dp))
-                    Text(
-                        "v2.0.0 (AOS 1.0.0)",
-                        fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    AppVersionBadgeRow(
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        versionFontSize = 12.sp,
+                        badgeFontSize = 10.sp,
+                        monospace = true
                     )
                 }
             }

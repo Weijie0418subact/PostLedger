@@ -115,6 +115,13 @@ object LedgerCalculations {
         return banks.firstOrNull { it.isShortcutTarget }?.id ?: banks.firstOrNull()?.id
     }
 
+    fun primaryCashId(wallets: List<WalletAccountEntity>): String? {
+        val cashWallets = wallets
+            .filter { it.walletType == WalletType.CASH }
+            .sortedWith(compareBy<WalletAccountEntity> { it.sortOrder }.thenBy { it.createdAtMillis })
+        return cashWallets.firstOrNull()?.id
+    }
+
     fun matches(
         tx: TransactionRecordEntity,
         wallet: WalletAccountEntity,
@@ -124,7 +131,10 @@ object LedgerCalculations {
             return tx.walletAccountId == wallet.id
         }
         if (wallet.walletType == WalletType.CASH) {
-            return tx.walletType == WalletType.CASH
+            if (allWallets.isEmpty()) {
+                return tx.walletType == WalletType.CASH
+            }
+            return tx.walletType == WalletType.CASH && wallet.id == primaryCashId(allWallets)
         }
         if (allWallets.isEmpty()) {
             return tx.walletType == WalletType.BANK
@@ -176,7 +186,7 @@ object LedgerCalculations {
             .filter { it.walletType == WalletType.BANK && it.isVisibleOnDashboard }
             .sumOf { balance(it, transactions, wallets) }
         val cashTotal = wallets
-            .filter { it.walletType == WalletType.CASH }
+            .filter { it.walletType == WalletType.CASH && it.isVisibleOnDashboard }
             .sumOf { balance(it, transactions, wallets) }
         val transitTotal = transitCards.sumOf { it.balance }
         return TotalAssetsSummary(
@@ -412,5 +422,45 @@ object LedgerCalculations {
                 transferGroupId = tx.transferGroupId ?: groupMap[tx.id]
             )
         }
+    }
+
+    // MARK: - Meal Time Auto-Suggestion (AOS 2.0.2 parity with iOS)
+
+    /**
+     * Pre-selects Breakfast / Lunch / Dinner based on time of day:
+     * - 04:00–10:59 -> 早餐費
+     * - 11:00–15:59 -> 午餐費
+     * - 16:00–03:59 -> 晚餐費
+     */
+    fun suggestedMealCategory(
+        dateMillis: Long = System.currentTimeMillis(),
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): String {
+        val hour = Instant.ofEpochMilli(dateMillis).atZone(zoneId).hour
+        return suggestedMealCategoryForHour(hour)
+    }
+
+    fun suggestedMealCategoryForHour(hour: Int): String = when (hour) {
+        in 4..10 -> "早餐費"
+        in 11..15 -> "午餐費"
+        else -> "晚餐費"
+    }
+
+    // MARK: - Custom "Other" Category Resolution (AOS 2.0.2 parity with iOS)
+
+    fun isOtherCategoryName(name: String): Boolean {
+        val trimmed = name.trim()
+        return trimmed == "其他項目" || trimmed == "其他支出" || trimmed == "其他收入"
+    }
+
+    fun resolveCategoryName(
+        selectedCategoryName: String,
+        customOtherInput: String
+    ): String {
+        if (!isOtherCategoryName(selectedCategoryName)) {
+            return selectedCategoryName
+        }
+        val trimmed = customOtherInput.trim()
+        return trimmed.ifEmpty { "其他項目" }
     }
 }

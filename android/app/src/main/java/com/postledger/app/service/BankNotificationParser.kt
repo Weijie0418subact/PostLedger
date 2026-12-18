@@ -1,6 +1,7 @@
 package com.postledger.app.service
 
 import com.postledger.app.data.PostLedgerDao
+import com.postledger.app.data.SubscriptionRuleEntity
 import com.postledger.app.data.SupportedShortcutBank
 import com.postledger.app.data.TransactionKind
 import com.postledger.app.data.TransactionRecordEntity
@@ -12,6 +13,7 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlin.math.abs
+import kotlin.math.min
 
 data class ParsedBankNotification(
     val detectedBank: SupportedShortcutBank,
@@ -28,7 +30,8 @@ data class ParsedBankNotification(
 
 data class BankImportOutcome(
     val record: TransactionRecordEntity,
-    val wasDuplicate: Boolean
+    val wasDuplicate: Boolean,
+    val matchedSubscriptionName: String? = null
 )
 
 object BankNotificationParser {
@@ -112,27 +115,48 @@ object BankNotificationParser {
 
         val existing = dao.findLatestByRawNotification(parsed.rawText)
         if (existing != null && abs(existing.dateMillis - parsed.dateMillis) <= 120_000L) {
-            return BankImportOutcome(existing, wasDuplicate = true)
+            return BankImportOutcome(existing, wasDuplicate = true, matchedSubscriptionName = null)
         }
 
         val wallets = dao.getAllWallets()
         val targetBank = resolveTargetBank(parsed.detectedBank, wallets, dao)
+        val subscriptions = dao.getAllSubscriptions()
+        val matchedSub = matchSubscription(parsed, subscriptions)
+
         val categories = dao.getAllCategories()
-        val matchedCat = categories.firstOrNull { it.name == parsed.suggestedCategory }
+        val desiredCategoryName = matchedSub?.categoryName ?: parsed.suggestedCategory
+        val matchedCat = categories.firstOrNull { it.name == desiredCategoryName && it.isIncome == (parsed.kind == TransactionKind.INCOME) }
+            ?: categories.firstOrNull { it.name == desiredCategoryName }
 
         val bankPrefix = if (parsed.detectedBank == SupportedShortcutBank.AUTO) targetBank.name else parsed.detectedBank.shortName
-        val noteText = if (parsed.accountTail != null) "$bankPrefix 末碼 ${parsed.accountTail}" else "${bankPrefix}自動匯入"
+        val baseNote = if (parsed.accountTail != null) "$bankPrefix 末碼 ${parsed.accountTail}" else "${bankPrefix}自動匯入"
+
+        val finalMerchant: String
+        val finalNote: String
+        val finalIcon: String
+        val finalIsTransport: Boolean
+        if (matchedSub != null) {
+            finalMerchant = "${matchedSub.name} 訂閱費"
+            finalNote = "自動符合訂閱「${matchedSub.name}」（每月 ${matchedSub.billingDay} 日・請確認）｜$baseNote"
+            finalIcon = matchedCat?.iconKey ?: "tv"
+            finalIsTransport = matchedCat?.isTransport ?: false
+        } else {
+            finalMerchant = parsed.merchant
+            finalNote = baseNote
+            finalIcon = matchedCat?.iconKey ?: parsed.suggestedIcon
+            finalIsTransport = matchedCat?.isTransport ?: parsed.isTransport
+        }
 
         val record = TransactionRecordEntity(
             walletTypeRaw = WalletType.BANK.rawValue,
             kindRaw = parsed.kind.rawValue,
             amount = parsed.amount,
             dateMillis = parsed.dateMillis,
-            categoryName = matchedCat?.name ?: parsed.suggestedCategory,
-            categoryIcon = matchedCat?.iconKey ?: parsed.suggestedIcon,
-            isTransport = matchedCat?.isTransport ?: parsed.isTransport,
-            note = noteText,
-            merchant = parsed.merchant,
+            categoryName = matchedCat?.name ?: desiredCategoryName,
+            categoryIcon = finalIcon,
+            isTransport = finalIsTransport,
+            note = finalNote,
+            merchant = finalMerchant,
             sourceRaw = TransactionSource.POST_SHORTCUT.rawValue,
             rawNotificationText = parsed.rawText,
             needsReview = true,
@@ -140,7 +164,31 @@ object BankNotificationParser {
             walletNameSnapshot = targetBank.name
         )
         dao.upsertTransaction(record)
-        return BankImportOutcome(record, wasDuplicate = false)
+        return BankImportOutcome(record, wasDuplicate = false, matchedSubscriptionName = matchedSub?.name)
+    }
+
+    /**
+     * Matches an expense notification against enabled monthly subscription rules
+     * by billing day of month (clamped to month length for 29-31) and exact amount.
+     */
+    fun matchSubscription(
+        parsed: ParsedBankNotification,
+        rules: List<SubscriptionRuleEntity>,
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): SubscriptionRuleEntity? {
+        if (parsed.kind != TransactionKind.EXPENSE) return null
+        val localDate = Instant.ofEpochMilli(parsed.dateMillis).atZone(zoneId).toLocalDate()
+        val txDay = localDate.dayOfMonth
+        val daysInMonth = localDate.lengthOfMonth()
+
+        val matches = rules.filter { rule ->
+            if (!rule.isEnabled || rule.amount <= 0.0) return@filter false
+            val effectiveDay = min(rule.billingDay.coerceAtLeast(1), daysInMonth)
+            txDay == effectiveDay && abs(parsed.amount - rule.amount) < 0.01
+        }
+        if (matches.isEmpty()) return null
+        return matches.firstOrNull { parsed.rawText.contains(it.name, ignoreCase = true) }
+            ?: matches.first()
     }
 
     private suspend fun resolveTargetBank(
@@ -366,7 +414,7 @@ object BankNotificationParser {
             if (text.contains("息")) return Triple("利息／投資", "invest", false)
             if (text.contains("退")) return Triple("退款／退費", "refund", false)
             if (text.contains("中獎")) return Triple("發票中獎", "prize", false)
-            return Triple("其他收入", "income", false)
+            return Triple("其他項目", "income", false)
         }
         val cleaned = stripBalancesAndZeroFee(text).replace("免手續費", "")
         val rules = listOf(
@@ -391,6 +439,6 @@ object BankNotificationParser {
         for ((keywords, result) in rules) {
             if (keywords.any { cleaned.contains(it, ignoreCase = true) }) return result
         }
-        return Triple("其他支出", "other", false)
+        return Triple("其他項目", "other", false)
     }
 }

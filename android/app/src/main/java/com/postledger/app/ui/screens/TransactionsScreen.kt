@@ -91,7 +91,8 @@ fun TransactionsScreen(viewModel: PostLedgerViewModel) {
     val activeWallets = remember(wallets) {
         val banks = wallets.filter { it.walletType == WalletType.BANK && it.isVisibleOnDashboard }
             .sortedWith(compareBy<WalletAccountEntity> { it.sortOrder }.thenBy { it.createdAtMillis })
-        val cash = wallets.filter { it.walletType == WalletType.CASH }
+        val cash = wallets.filter { it.walletType == WalletType.CASH && it.isVisibleOnDashboard }
+            .sortedWith(compareBy<WalletAccountEntity> { it.sortOrder }.thenBy { it.createdAtMillis })
         banks + cash
     }
 

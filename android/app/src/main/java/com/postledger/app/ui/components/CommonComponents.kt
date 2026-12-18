@@ -26,9 +26,11 @@ import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AttachMoney
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Checkroom
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ConfirmationNumber
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.DirectionsBus
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.DirectionsRun
@@ -71,6 +73,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -93,6 +96,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -115,6 +119,48 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlin.math.abs
+
+object AppVersionInfo {
+    const val DISPLAY_VERSION = "v2.0.2"
+    const val BUILD_BADGE_TEXT = "build9"
+    const val VERSION_STRING = "v2.0.2[build9]"
+}
+
+@Composable
+fun AppVersionBadgeRow(
+    tint: Color,
+    versionFontSize: androidx.compose.ui.unit.TextUnit = 13.sp,
+    badgeFontSize: androidx.compose.ui.unit.TextUnit = 11.sp,
+    monospace: Boolean = false
+) {
+    val family = if (monospace) FontFamily.Monospace else FontFamily.Default
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            text = AppVersionInfo.DISPLAY_VERSION,
+            fontSize = versionFontSize,
+            fontFamily = family,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .background(tint.copy(alpha = 0.14f))
+                .border(0.8.dp, tint.copy(alpha = 0.30f), RoundedCornerShape(6.dp))
+                .padding(horizontal = 7.dp, vertical = 2.dp)
+        ) {
+            Text(
+                text = AppVersionInfo.BUILD_BADGE_TEXT,
+                fontSize = badgeFontSize,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.SemiBold,
+                color = tint
+            )
+        }
+    }
+}
 
 object CategoryIconMapper {
     fun iconFor(key: String): ImageVector = when (key) {
@@ -351,16 +397,39 @@ fun TransactionEditorDialog(
             } ?: ""
         )
     }
-    var selectedCategoryName by remember { mutableStateOf(existing?.categoryName ?: "午餐費") }
+    val availableCategories = remember(categories, kind) {
+        val wantIncome = (kind == TransactionKind.INCOME)
+        categories.filter { it.isIncome == wantIncome && !it.isArchived }
+    }
+
+    val initialCategoryAndCustom = remember(existing?.id, categories.size) {
+        if (existing == null) {
+            val suggested = LedgerCalculations.suggestedMealCategory()
+            val hasSuggested = categories.any { !it.isIncome && !it.isArchived && it.name == suggested }
+            val fallback = categories.firstOrNull { !it.isIncome && !it.isArchived }?.name ?: "午餐費"
+            (if (hasSuggested) suggested else fallback) to ""
+        } else if (existing.kind == TransactionKind.RECONCILIATION) {
+            existing.categoryName to ""
+        } else {
+            val wantIncome = existing.kind == TransactionKind.INCOME
+            val pool = categories.filter { it.isIncome == wantIncome && !it.isArchived }
+            val otherName = pool.firstOrNull { LedgerCalculations.isOtherCategoryName(it.name) }?.name ?: "其他項目"
+            when {
+                LedgerCalculations.isOtherCategoryName(existing.categoryName) -> otherName to ""
+                pool.none { it.name == existing.categoryName } -> otherName to existing.categoryName
+                else -> existing.categoryName to ""
+            }
+        }
+    }
+
+    var selectedCategoryName by remember(existing?.id) { mutableStateOf(initialCategoryAndCustom.first) }
+    var customOtherCategoryName by remember(existing?.id) { mutableStateOf(initialCategoryAndCustom.second) }
     var merchant by remember { mutableStateOf(existing?.merchant ?: "") }
     var note by remember { mutableStateOf(existing?.note ?: "") }
     var markReviewed by remember { mutableStateOf(!(existing?.needsReview ?: false)) }
     var includeInLedger by remember { mutableStateOf(!(existing?.excludeFromIncomeExpense ?: false)) }
 
-    val availableCategories = remember(categories, kind) {
-        val wantIncome = (kind == TransactionKind.INCOME)
-        categories.filter { it.isIncome == wantIncome && !it.isArchived }
-    }
+    val isOtherSelected = LedgerCalculations.isOtherCategoryName(selectedCategoryName)
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -486,6 +555,38 @@ fun TransactionEditorDialog(
                             )
                         }
                     }
+
+                    if (isOtherSelected) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            OutlinedTextField(
+                                value = customOtherCategoryName,
+                                onValueChange = { customOtherCategoryName = it },
+                                label = {
+                                    Text(
+                                        if (kind == TransactionKind.INCOME) "輸入自訂收入項目名稱（選填）"
+                                        else "輸入自訂消費項目名稱（選填）"
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(Icons.Default.Edit, contentDescription = null, tint = buttonColor, modifier = Modifier.size(18.dp))
+                                },
+                                trailingIcon = if (customOtherCategoryName.isNotEmpty()) {
+                                    {
+                                        IconButton(onClick = { customOtherCategoryName = "" }) {
+                                            Icon(Icons.Default.Close, contentDescription = "清除", modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                } else null,
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Text(
+                                "若未輸入直接按「完成」，項目名稱將維持「其他項目」。",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
 
                 OutlinedTextField(
@@ -530,15 +631,24 @@ fun TransactionEditorDialog(
                         onClick = {
                             val amountVal = parsedAmt ?: return@Button
                             val wallet = activeWallets.firstOrNull { it.id == selectedWalletId } ?: activeWallets.firstOrNull()
-                            val matchedCat = categories.firstOrNull { it.name == selectedCategoryName }
+                            val wantIncome = kind == TransactionKind.INCOME
+                            val finalCategoryName = if (kind == TransactionKind.RECONCILIATION) {
+                                "校正回歸"
+                            } else {
+                                LedgerCalculations.resolveCategoryName(selectedCategoryName, customOtherCategoryName)
+                            }
+                            val matchedCat = categories.firstOrNull { it.name == finalCategoryName && it.isIncome == wantIncome }
+                                ?: categories.firstOrNull { it.name == selectedCategoryName && it.isIncome == wantIncome }
+                                ?: categories.firstOrNull { it.name == finalCategoryName }
+                                ?: categories.firstOrNull { it.name == selectedCategoryName }
                             val isTransport = kind == TransactionKind.EXPENSE &&
-                                (matchedCat?.isTransport ?: LedgerCalculations.isTransportCategoryName(selectedCategoryName))
+                                (matchedCat?.isTransport ?: LedgerCalculations.isTransportCategoryName(finalCategoryName))
 
                             val updated = (existing ?: TransactionRecordEntity(
                                 walletTypeRaw = (wallet?.walletType ?: WalletType.CASH).rawValue,
                                 kindRaw = kind.rawValue,
                                 amount = abs(amountVal),
-                                categoryName = selectedCategoryName
+                                categoryName = finalCategoryName
                             )).copy(
                                 walletTypeRaw = (wallet?.walletType ?: WalletType.CASH).rawValue,
                                 walletAccountId = if (includeInLedger) wallet?.id else null,
@@ -546,7 +656,7 @@ fun TransactionEditorDialog(
                                 excludeFromIncomeExpense = !includeInLedger,
                                 kindRaw = kind.rawValue,
                                 amount = if (kind == TransactionKind.RECONCILIATION) amountVal else abs(amountVal),
-                                categoryName = if (kind == TransactionKind.RECONCILIATION) "校正回歸" else selectedCategoryName,
+                                categoryName = finalCategoryName,
                                 categoryIcon = if (kind == TransactionKind.RECONCILIATION) "tune" else (matchedCat?.iconKey ?: "other"),
                                 isTransport = isTransport,
                                 merchant = merchant.trim(),
@@ -560,7 +670,7 @@ fun TransactionEditorDialog(
                         colors = ButtonDefaults.buttonColors(containerColor = buttonColor),
                         modifier = Modifier.weight(1.4f)
                     ) {
-                        Text("儲存", fontWeight = FontWeight.Bold)
+                        Text("完成", fontWeight = FontWeight.Bold)
                     }
                 }
             }

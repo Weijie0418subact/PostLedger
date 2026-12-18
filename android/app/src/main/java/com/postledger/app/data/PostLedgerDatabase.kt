@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.postledger.app.service.LedgerCalculations
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -14,9 +16,10 @@ import kotlinx.coroutines.sync.withLock
         CategoryItemEntity::class,
         TransactionRecordEntity::class,
         TransitCardEntity::class,
-        InvoiceRecordEntity::class
+        InvoiceRecordEntity::class,
+        SubscriptionRuleEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class PostLedgerDatabase : RoomDatabase() {
@@ -27,6 +30,27 @@ abstract class PostLedgerDatabase : RoomDatabase() {
         private var INSTANCE: PostLedgerDatabase? = null
         private val seedMutex = Mutex()
 
+        /** Lossless v1 -> v2 migration adding subscription_rules without touching user data. */
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `subscription_rules` (
+                        `id` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `amount` REAL NOT NULL,
+                        `billingDay` INTEGER NOT NULL,
+                        `categoryName` TEXT NOT NULL,
+                        `note` TEXT NOT NULL,
+                        `isEnabled` INTEGER NOT NULL,
+                        `createdAtMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): PostLedgerDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -34,6 +58,7 @@ abstract class PostLedgerDatabase : RoomDatabase() {
                     PostLedgerDatabase::class.java,
                     "postledger.db"
                 )
+                    .addMigrations(MIGRATION_1_2)
                     .fallbackToDestructiveMigration()
                     .build()
                     .also { INSTANCE = it }
@@ -41,29 +66,74 @@ abstract class PostLedgerDatabase : RoomDatabase() {
         }
 
         suspend fun seedDefaultsIfNeeded(dao: PostLedgerDao) = seedMutex.withLock {
-            val wallets = dao.getAllWallets()
-            if (wallets.none { it.walletType == WalletType.CASH }) {
-                dao.upsertWallet(
-                    WalletAccountEntity(
-                        walletTypeRaw = WalletType.CASH.rawValue,
-                        name = WalletType.CASH.displayName,
-                        initialBalance = 0.0,
-                        isVisibleOnDashboard = true,
-                        sortOrder = 0
-                    )
+            val existingWallets = dao.getAllWallets()
+            val cashWallets = existingWallets
+                .filter { it.walletType == WalletType.CASH }
+                .sortedWith(compareBy<WalletAccountEntity> { it.sortOrder }.thenBy { it.createdAtMillis })
+            val primaryCash = if (cashWallets.isEmpty()) {
+                val created = WalletAccountEntity(
+                    walletTypeRaw = WalletType.CASH.rawValue,
+                    name = WalletType.CASH.displayName,
+                    initialBalance = 0.0,
+                    isVisibleOnDashboard = true,
+                    sortOrder = 0
                 )
+                dao.upsertWallet(created)
+                created
+            } else {
+                cashWallets.first()
             }
 
-            val existingCategories = dao.getAllCategories()
-            val existingNames = existingCategories.map { it.name }.toSet()
-            val missing = defaultCategories.filter { it.name !in existingNames }
+            val bankWallets = existingWallets.filter { it.walletType == WalletType.BANK }
+            val primaryBank = bankWallets.firstOrNull { it.isShortcutTarget } ?: bankWallets.firstOrNull()
+
+            // Upgrade legacy "其他支出" / "其他收入" system categories to unified "其他項目"
+            val existingCategories = dao.getAllCategories().toMutableList()
+            val hasOtherExpense = existingCategories.any { !it.isIncome && it.name == "其他項目" }
+            if (!hasOtherExpense) {
+                val idx = existingCategories.indexOfFirst { !it.isIncome && it.isSystemDefault && it.name == "其他支出" }
+                if (idx >= 0) {
+                    val renamed = existingCategories[idx].copy(name = "其他項目")
+                    dao.upsertCategory(renamed)
+                    existingCategories[idx] = renamed
+                }
+            }
+            val hasOtherIncome = existingCategories.any { it.isIncome && it.name == "其他項目" }
+            if (!hasOtherIncome) {
+                val idx = existingCategories.indexOfFirst { it.isIncome && it.isSystemDefault && it.name == "其他收入" }
+                if (idx >= 0) {
+                    val renamed = existingCategories[idx].copy(name = "其他項目")
+                    dao.upsertCategory(renamed)
+                    existingCategories[idx] = renamed
+                }
+            }
+
+            val existingKeys = existingCategories.map { "${if (it.isIncome) "I" else "E"}::${it.name}" }.toSet()
+            val missing = defaultCategories.filter {
+                "${if (it.isIncome) "I" else "E"}::${it.name}" !in existingKeys
+            }
             if (missing.isNotEmpty()) {
                 dao.upsertCategories(missing)
             }
 
-            // Retroactively fix any legacy transfer legs if present
+            // Backfill legacy nil-walletAccountId cash/bank transactions so multi-cash remains lossless
             val allTx = dao.getAllTransactions()
-            val migrated = LedgerCalculations.migrateLegacyTransfers(allTx)
+            val backfilled = allTx.mapNotNull { tx ->
+                if (tx.walletAccountId != null || tx.excludeFromIncomeExpense) return@mapNotNull null
+                when (tx.walletType) {
+                    WalletType.CASH -> tx.copy(walletAccountId = primaryCash.id, walletNameSnapshot = primaryCash.name)
+                    WalletType.BANK -> primaryBank?.let {
+                        tx.copy(walletAccountId = it.id, walletNameSnapshot = it.name)
+                    }
+                }
+            }
+            if (backfilled.isNotEmpty()) {
+                dao.upsertTransactions(backfilled)
+            }
+
+            // Retroactively fix any legacy transfer legs if present
+            val latestTx = if (backfilled.isNotEmpty()) dao.getAllTransactions() else allTx
+            val migrated = LedgerCalculations.migrateLegacyTransfers(latestTx)
             if (migrated.isNotEmpty()) {
                 dao.upsertTransactions(migrated)
             }
@@ -107,7 +177,7 @@ abstract class PostLedgerDatabase : RoomDatabase() {
             CategoryItemEntity(name = "運動／健身", iconKey = "fitness", colorHex = "#059669", isIncome = false, isTransport = false, sortOrder = 46),
             CategoryItemEntity(name = "寵物", iconKey = "pet", colorHex = "#D97706", isIncome = false, isTransport = false, sortOrder = 47),
             CategoryItemEntity(name = "手續費／稅金", iconKey = "fee", colorHex = "#475569", isIncome = false, isTransport = false, sortOrder = 48),
-            CategoryItemEntity(name = "其他支出", iconKey = "other", colorHex = "#6B7280", isIncome = false, isTransport = false, sortOrder = 49),
+            CategoryItemEntity(name = "其他項目", iconKey = "other", colorHex = "#6B7280", isIncome = false, isTransport = false, sortOrder = 49),
 
             // 收入
             CategoryItemEntity(name = "薪資／獎金", iconKey = "salary", colorHex = "#15803D", isIncome = true, isTransport = false, sortOrder = 100),
@@ -115,7 +185,7 @@ abstract class PostLedgerDatabase : RoomDatabase() {
             CategoryItemEntity(name = "利息／投資", iconKey = "invest", colorHex = "#0D9488", isIncome = true, isTransport = false, sortOrder = 102),
             CategoryItemEntity(name = "退款／退費", iconKey = "refund", colorHex = "#0284C7", isIncome = true, isTransport = false, sortOrder = 103),
             CategoryItemEntity(name = "發票中獎", iconKey = "prize", colorHex = "#F59E0B", isIncome = true, isTransport = false, sortOrder = 104),
-            CategoryItemEntity(name = "其他收入", iconKey = "income", colorHex = "#16A34A", isIncome = true, isTransport = false, sortOrder = 105)
+            CategoryItemEntity(name = "其他項目", iconKey = "income", colorHex = "#16A34A", isIncome = true, isTransport = false, sortOrder = 105)
         )
     }
 }

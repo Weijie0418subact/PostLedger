@@ -16,8 +16,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -70,6 +72,7 @@ import com.postledger.app.service.BankNotificationParser
 import com.postledger.app.service.Code39Encoder
 import com.postledger.app.service.CurrencyFormatter
 import com.postledger.app.service.EInvoiceParser
+import com.postledger.app.service.LedgerCalculations
 import com.postledger.app.service.ParsedInvoice
 import com.postledger.app.ui.components.Code39BarcodeView
 import com.postledger.app.ui.components.DateFormatHelper
@@ -93,8 +96,12 @@ fun InvoicesScreen(viewModel: PostLedgerViewModel) {
         wallets.filter { it.walletType == WalletType.BANK && it.isVisibleOnDashboard }
             .sortedWith(compareBy<WalletAccountEntity> { it.sortOrder }.thenBy { it.createdAtMillis })
     }
-    val cashWallet = remember(wallets) { wallets.firstOrNull { it.walletType == WalletType.CASH } }
-    val activeWallets = remember(activeBanks, cashWallet) { activeBanks + listOfNotNull(cashWallet) }
+    val activeCashWallets = remember(wallets) {
+        wallets.filter { it.walletType == WalletType.CASH && it.isVisibleOnDashboard }
+            .sortedWith(compareBy<WalletAccountEntity> { it.sortOrder }.thenBy { it.createdAtMillis })
+    }
+    val cashWallet = activeCashWallets.firstOrNull()
+    val activeWallets = remember(activeBanks, activeCashWallets) { activeBanks + activeCashWallets }
     val expenseCategories = remember(categories) { categories.filter { !it.isIncome && !it.isArchived } }
 
     var selectedStatus by remember { mutableStateOf(InvoiceStatus.PENDING) }
@@ -449,11 +456,18 @@ fun InvoicesScreen(viewModel: PostLedgerViewModel) {
         var chosenCatId by remember(inv.id) {
             mutableStateOf((expenseCategories.firstOrNull { it.name == suggestedName } ?: expenseCategories.firstOrNull())?.id)
         }
+        var customOtherCategoryName by remember(inv.id) { mutableStateOf("") }
+        val chosenCat = expenseCategories.firstOrNull { it.id == chosenCatId } ?: expenseCategories.firstOrNull()
+        val isOtherChosen = chosenCat != null && LedgerCalculations.isOtherCategoryName(chosenCat.name)
+
         AlertDialog(
             onDismissRequest = { importTarget = null },
             title = { Text("發票入帳・${CurrencyFormatter.format(inv.amount)}") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Text("${inv.sellerName}（${inv.invoiceNumber}）", fontWeight = FontWeight.SemiBold)
                     Text("扣款錢包", style = MaterialTheme.typography.labelMedium)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -463,9 +477,19 @@ fun InvoicesScreen(viewModel: PostLedgerViewModel) {
                     }
                     Text("消費分類", style = MaterialTheme.typography.labelMedium)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        expenseCategories.take(16).forEach { cat ->
+                        expenseCategories.forEach { cat ->
                             FilterChip(selected = chosenCatId == cat.id, onClick = { chosenCatId = cat.id }, label = { Text(cat.name, fontSize = 11.sp) })
                         }
+                    }
+                    if (isOtherChosen) {
+                        OutlinedTextField(
+                            value = customOtherCategoryName,
+                            onValueChange = { customOtherCategoryName = it },
+                            label = { Text("自訂消費項目名稱（選填）") },
+                            supportingText = { Text("留空直接按完成則維持「其他項目」", fontSize = 11.sp) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
                 }
             },
@@ -474,11 +498,14 @@ fun InvoicesScreen(viewModel: PostLedgerViewModel) {
                     onClick = {
                         val w = activeWallets.firstOrNull { it.id == chosenWalletId } ?: activeWallets.firstOrNull()
                         val c = expenseCategories.firstOrNull { it.id == chosenCatId } ?: expenseCategories.firstOrNull()
-                        if (w != null && c != null) viewModel.importInvoiceToWallet(inv, w, c)
+                        if (w != null && c != null) {
+                            val resolved = LedgerCalculations.resolveCategoryName(c.name, customOtherCategoryName)
+                            viewModel.importInvoiceToWallet(inv, w, c, resolved)
+                        }
                         importTarget = null
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = buttonColor)
-                ) { Text("確認入帳") }
+                ) { Text("完成") }
             },
             dismissButton = { TextButton(onClick = { importTarget = null }) { Text("取消") } }
         )

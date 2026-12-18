@@ -31,11 +31,16 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -67,8 +72,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -76,6 +83,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.postledger.app.data.AlternateAppIconOption
+import com.postledger.app.data.SubscriptionRuleEntity
 import com.postledger.app.data.SupportedShortcutBank
 import com.postledger.app.data.TransitCardEntity
 import com.postledger.app.data.WalletAccountEntity
@@ -85,18 +93,23 @@ import com.postledger.app.service.BankNotificationParser
 import com.postledger.app.service.CurrencyFormatter
 import com.postledger.app.service.LedgerCalculations
 import com.postledger.app.service.NotificationAccessHelper
+import com.postledger.app.ui.components.AppVersionBadgeRow
 import com.postledger.app.ui.components.CategoryIconMapper
 import com.postledger.app.ui.theme.parseHexColor
 import com.postledger.app.viewmodel.PostLedgerViewModel
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(viewModel: PostLedgerViewModel) {
     val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
     val wallets by viewModel.wallets.collectAsState()
     val transactions by viewModel.transactions.collectAsState()
     val transitCards by viewModel.transitCards.collectAsState()
     val categories by viewModel.categories.collectAsState()
+    val subscriptions by viewModel.subscriptions.collectAsState()
     val prefs by viewModel.prefsState.collectAsState()
 
     val primaryColor = parseHexColor(prefs.primaryHex)
@@ -105,15 +118,23 @@ fun SettingsScreen(viewModel: PostLedgerViewModel) {
         wallets.filter { it.walletType == WalletType.BANK && it.isVisibleOnDashboard }
             .sortedWith(compareBy<WalletAccountEntity> { it.sortOrder }.thenBy { it.createdAtMillis })
     }
+    val activeCashWallets = remember(wallets) {
+        wallets.filter { it.walletType == WalletType.CASH && it.isVisibleOnDashboard }
+            .sortedWith(compareBy<WalletAccountEntity> { it.sortOrder }.thenBy { it.createdAtMillis })
+    }
+    val activeSubscriptionCount = remember(subscriptions) { subscriptions.count { it.isEnabled } }
     val currentIcon = remember(prefs.activeIconKey) { AlternateAppIconOption.fromKey(prefs.activeIconKey) }
     var listenerGranted by remember { mutableStateOf(NotificationAccessHelper.isNotificationListenerEnabled(context)) }
 
     var showBankManager by remember { mutableStateOf(false) }
+    var showCashManager by remember { mutableStateOf(false) }
     var showTransitManager by remember { mutableStateOf(false) }
+    var showSubscriptionManager by remember { mutableStateOf(false) }
     var showAppIconPicker by remember { mutableStateOf(false) }
     var showThemeSettings by remember { mutableStateOf(false) }
     var showCategoryManager by remember { mutableStateOf(false) }
     var showNotificationGuide by remember { mutableStateOf(false) }
+    var showClearNotesConfirm by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = { TopAppBar(title = { Text("設定", fontWeight = FontWeight.Bold) }) }
@@ -137,11 +158,27 @@ fun SettingsScreen(viewModel: PostLedgerViewModel) {
                     )
                     HorizontalDivider(Modifier.padding(start = 52.dp))
                     SettingsNavRow(
+                        icon = Icons.Default.Payments,
+                        tint = primaryColor,
+                        title = "現金袋管理",
+                        trailingText = if (activeCashWallets.isEmpty()) "無" else "${activeCashWallets.size} 個",
+                        onClick = { showCashManager = true }
+                    )
+                    HorizontalDivider(Modifier.padding(start = 52.dp))
+                    SettingsNavRow(
                         icon = Icons.Default.CreditCard,
                         tint = primaryColor,
                         title = "電子票證（悠遊卡）管理",
                         trailingText = if (transitCards.isEmpty()) "無" else "${transitCards.size} 張",
                         onClick = { showTransitManager = true }
+                    )
+                    HorizontalDivider(Modifier.padding(start = 52.dp))
+                    SettingsNavRow(
+                        icon = Icons.Default.Repeat,
+                        tint = primaryColor,
+                        title = "訂閱費自動帶入",
+                        trailingText = if (activeSubscriptionCount == 0) "無" else "$activeSubscriptionCount 項",
+                        onClick = { showSubscriptionManager = true }
                     )
                     HorizontalDivider(Modifier.padding(start = 52.dp))
                     SettingsNavRow(
@@ -257,7 +294,7 @@ fun SettingsScreen(viewModel: PostLedgerViewModel) {
                 }
             }
 
-            // Section 4: Developer Mode
+            // Section 4: Developer Mode & Idea Notes
             item {
                 SettingsCardSection(title = "進階與開發者模式") {
                     Row(
@@ -277,19 +314,89 @@ fun SettingsScreen(viewModel: PostLedgerViewModel) {
                             onCheckedChange = { viewModel.setDeveloperMode(it) }
                         )
                     }
+                    HorizontalDivider(Modifier.padding(horizontal = 14.dp))
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("開發靈感 Note（新功能備忘錄）", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                            Text("${prefs.developerNotes.length} 字", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        OutlinedTextField(
+                            value = prefs.developerNotes,
+                            onValueChange = { viewModel.setDeveloperNotes(it) },
+                            placeholder = { Text("想到什麼新功能、UI 想法或待修項目，都可以先記在這裡…", fontSize = 12.sp) },
+                            minLines = 4,
+                            maxLines = 10,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    val stamp = LocalDate.now().format(DateTimeFormatter.ofPattern("MM/dd"))
+                                    val current = prefs.developerNotes
+                                    val next = when {
+                                        current.isEmpty() -> "[$stamp] "
+                                        current.endsWith("\n") -> "$current[$stamp] "
+                                        else -> "$current\n[$stamp] "
+                                    }
+                                    viewModel.setDeveloperNotes(next)
+                                },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Icon(Icons.Default.Event, null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("插入日期", fontSize = 12.sp)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    clipboardManager.setText(AnnotatedString(prefs.developerNotes))
+                                    viewModel.showMessage("已複製開發靈感 Note。")
+                                },
+                                enabled = prefs.developerNotes.isNotEmpty(),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("複製", fontSize = 12.sp)
+                            }
+                            Spacer(Modifier.weight(1f))
+                            OutlinedButton(
+                                onClick = { showClearNotesConfirm = true },
+                                enabled = prefs.developerNotes.isNotEmpty(),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFDC2626)),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text("清空", fontSize = 12.sp)
+                            }
+                        }
+                    }
                 }
             }
 
-            // Section 5: About
+            // Section 5: About (only App Version with v2.0.2 rounded-rectangle build9 badge)
             item {
                 SettingsCardSection(title = "關於郵袋記帳") {
-                    AboutRow("App 版本", "v2.0.0 (AOS 1.0.0)")
-                    HorizontalDivider(Modifier.padding(horizontal = 14.dp))
-                    AboutRow("版本定位", "雙平台正式版 (iOS 2.0.0 / AOS 1.0.0)")
-                    HorizontalDivider(Modifier.padding(horizontal = 14.dp))
-                    AboutRow("錢包架構", "多銀行帳戶 ＋ 現金 ＋ 電子票證")
-                    HorizontalDivider(Modifier.padding(horizontal = 14.dp))
-                    AboutRow("交通季度", "假1(1-2) / 上(3-6) / 假2(7-8) / 下(9-12)")
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("App 版本", style = MaterialTheme.typography.bodyMedium)
+                        AppVersionBadgeRow(tint = primaryColor)
+                    }
                 }
             }
         }
@@ -305,11 +412,50 @@ fun SettingsScreen(viewModel: PostLedgerViewModel) {
         )
     }
 
+    if (showCashManager) {
+        CashWalletManagerDialog(
+            activeCashWallets = activeCashWallets,
+            allWallets = wallets,
+            transactions = transactions,
+            viewModel = viewModel,
+            onDismiss = { showCashManager = false }
+        )
+    }
+
     if (showTransitManager) {
         TransitCardManagerDialog(
             cards = transitCards,
             viewModel = viewModel,
             onDismiss = { showTransitManager = false }
+        )
+    }
+
+    if (showSubscriptionManager) {
+        SubscriptionManagerDialog(
+            subscriptions = subscriptions,
+            categories = categories,
+            viewModel = viewModel,
+            onDismiss = { showSubscriptionManager = false }
+        )
+    }
+
+    if (showClearNotesConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearNotesConfirm = false },
+            title = { Text("確定要清空所有開發 Note？") },
+            text = { Text("清空後將無法復原，建議可先點擊「複製」備份。") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.setDeveloperNotes("")
+                        showClearNotesConfirm = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626))
+                ) { Text("清空") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearNotesConfirm = false }) { Text("取消") }
+            }
         )
     }
 
@@ -833,6 +979,7 @@ private fun BankNotificationTesterDialog(
     onDismiss: () -> Unit
 ) {
     val prefs by viewModel.prefsState.collectAsState()
+    val subscriptions by viewModel.subscriptions.collectAsState()
     val buttonColor = parseHexColor(prefs.effectiveButtonHex)
     var selectedBank by remember { mutableStateOf(SupportedShortcutBank.AUTO) }
     var sampleTitle by remember { mutableStateOf("中國信託 Home Bank") }
@@ -890,7 +1037,11 @@ private fun BankNotificationTesterDialog(
                         onClick = {
                             val parsed = BankNotificationParser.parse(sampleTitle, sampleBody, preferredBank = selectedBank)
                             previewText = if (parsed != null) {
-                                "辨識銀行：${parsed.detectedBank.displayName}\n類型：${parsed.kind.displayName} ${CurrencyFormatter.format(parsed.amount)}\n分類：${parsed.suggestedCategory} / 商家：${parsed.merchant}\n末碼：${parsed.accountTail ?: "未偵測"}"
+                                val matchedSub = BankNotificationParser.matchSubscription(parsed, subscriptions)
+                                val subLine = if (matchedSub != null) {
+                                    "\n訂閱比對：已符合「${matchedSub.name} 訂閱費」（每月 ${matchedSub.billingDay} 日・${matchedSub.categoryName}）"
+                                } else ""
+                                "辨識銀行：${parsed.detectedBank.displayName}\n類型：${parsed.kind.displayName} ${CurrencyFormatter.format(parsed.amount)}\n分類：${matchedSub?.categoryName ?: parsed.suggestedCategory} / 商家：${matchedSub?.let { "${it.name} 訂閱費" } ?: parsed.merchant}\n末碼：${parsed.accountTail ?: "未偵測"}$subLine"
                             } else "無法解析出有效金額。"
                         },
                         modifier = Modifier.weight(1f)
@@ -932,8 +1083,344 @@ private fun BankNotificationTesterDialog(
                         sampleTitle = "DAWHO 通知"
                         sampleBody = "【DAWHO】您的臺幣帳戶末四碼9012於12/15 11:20入帳NT$15,000元。"
                     }) { Text("DAWHO 範本", fontSize = 11.sp) }
+
+                    OutlinedButton(onClick = {
+                        selectedBank = SupportedShortcutBank.AUTO
+                        sampleTitle = "中國信託消費通知"
+                        sampleBody = "您尾號8899的中國信託卡於2026/12/16 09:15刷卡消費扣款NT$260元。"
+                    }) { Text("訂閱扣款範本 (12/16 260元)", fontSize = 11.sp) }
                 }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CashWalletManagerDialog(
+    activeCashWallets: List<WalletAccountEntity>,
+    allWallets: List<WalletAccountEntity>,
+    transactions: List<com.postledger.app.data.TransactionRecordEntity>,
+    viewModel: PostLedgerViewModel,
+    onDismiss: () -> Unit
+) {
+    val prefs by viewModel.prefsState.collectAsState()
+    val buttonColor = parseHexColor(prefs.effectiveButtonHex)
+    var editingCash by remember { mutableStateOf<WalletAccountEntity?>(null) }
+    var showAddCash by remember { mutableStateOf(false) }
+
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.94f)
+                .clip(RoundedCornerShape(20.dp)),
+            color = MaterialTheme.colorScheme.surface
+        ) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("現金袋管理", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Row {
+                        TextButton(onClick = { showAddCash = true }) { Text("＋新增") }
+                        TextButton(onClick = onDismiss) { Text("完成") }
+                    }
+                }
+
+                Text(
+                    "可建立多個自訂現金袋（例如：鈔票袋、零錢袋、備用金），主頁現金區即可左右滑動快速切換。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                activeCashWallets.forEach { cash ->
+                    val bal = LedgerCalculations.balance(cash, transactions, allWallets)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { editingCash = cash }
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(cash.name, fontWeight = FontWeight.SemiBold)
+                            Text("目前餘額：${CurrencyFormatter.format(bal)}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (activeCashWallets.size > 1) {
+                            IconButton(onClick = { viewModel.hideCashWallet(cash) }) {
+                                Icon(Icons.Default.Delete, contentDescription = "移除", tint = Color(0xFFDC2626))
+                            }
+                        }
+                    }
+                    HorizontalDivider()
+                }
+            }
+        }
+    }
+
+    if (showAddCash || editingCash != null) {
+        val target = editingCash
+        var name by remember(target?.id) { mutableStateOf(target?.name ?: "") }
+        var initialText by remember(target?.id) { mutableStateOf(target?.let { "%.0f".format(it.initialBalance) } ?: "0") }
+        val presets = listOf("現金", "鈔票袋", "零錢袋", "備用金", "旅遊現金", "零用錢")
+
+        AlertDialog(
+            onDismissRequest = { showAddCash = false; editingCash = null },
+            title = { Text(if (target == null) "新增現金袋" else "編輯現金袋") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text("現金袋名稱（例如：鈔票袋、零錢袋）") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        presets.forEach { preset ->
+                            FilterChip(selected = name == preset, onClick = { name = preset }, label = { Text(preset, fontSize = 11.sp) })
+                        }
+                    }
+                    OutlinedTextField(
+                        value = initialText,
+                        onValueChange = { initialText = it },
+                        label = { Text("初始餘額 (NT$)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.saveCashWallet(target, name, initialText.replace(",", "").toDoubleOrNull() ?: 0.0)
+                        showAddCash = false
+                        editingCash = null
+                    },
+                    enabled = name.trim().isNotEmpty(),
+                    colors = ButtonDefaults.buttonColors(containerColor = buttonColor)
+                ) { Text("儲存") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddCash = false; editingCash = null }) { Text("取消") }
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SubscriptionManagerDialog(
+    subscriptions: List<SubscriptionRuleEntity>,
+    categories: List<com.postledger.app.data.CategoryItemEntity>,
+    viewModel: PostLedgerViewModel,
+    onDismiss: () -> Unit
+) {
+    val prefs by viewModel.prefsState.collectAsState()
+    val primaryColor = parseHexColor(prefs.primaryHex)
+    val buttonColor = parseHexColor(prefs.effectiveButtonHex)
+    val expenseCategories = remember(categories) { categories.filter { !it.isIncome && !it.isArchived } }
+    val activeMonthlyTotal = remember(subscriptions) { subscriptions.filter { it.isEnabled }.sumOf { it.amount } }
+
+    var editingRule by remember { mutableStateOf<SubscriptionRuleEntity?>(null) }
+    var showAddRule by remember { mutableStateOf(false) }
+
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.94f)
+                .clip(RoundedCornerShape(20.dp)),
+            color = MaterialTheme.colorScheme.surface
+        ) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("訂閱費自動帶入", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Row {
+                        TextButton(onClick = { showAddRule = true }) { Text("＋新增") }
+                        TextButton(onClick = onDismiss) { Text("完成") }
+                    }
+                }
+
+                Text(
+                    "設定 [訂閱內容] - [訂閱費用] - [訂閱日期]，當銀行通知在該日偵測到相同金額扣款時，會自動帶入為「訂閱內容 訂閱費」並標記待確認。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (subscriptions.isNotEmpty()) {
+                    Surface(
+                        color = primaryColor.copy(alpha = 0.10f),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("啟用中每月訂閱合計", fontWeight = FontWeight.SemiBold, color = primaryColor, style = MaterialTheme.typography.bodyMedium)
+                            Text(CurrencyFormatter.format(activeMonthlyTotal), fontWeight = FontWeight.Bold, color = primaryColor)
+                        }
+                    }
+
+                    subscriptions.forEach { rule ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { editingRule = rule }
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Tv,
+                                contentDescription = null,
+                                tint = if (rule.isEnabled) primaryColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(rule.name, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        "每月 ${rule.billingDay} 日",
+                                        fontSize = 10.sp,
+                                        color = primaryColor,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(primaryColor.copy(alpha = 0.12f))
+                                            .padding(horizontal = 6.dp, vertical = 1.dp)
+                                    )
+                                }
+                                Text(
+                                    "${CurrencyFormatter.format(rule.amount)} ・ ${rule.categoryName}",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = rule.isEnabled,
+                                onCheckedChange = { viewModel.toggleSubscription(rule, it) }
+                            )
+                            IconButton(onClick = { viewModel.deleteSubscription(rule) }) {
+                                Icon(Icons.Default.Delete, contentDescription = "刪除", tint = Color(0xFFDC2626), modifier = Modifier.size(18.dp))
+                            }
+                        }
+                        HorizontalDivider()
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAddRule || editingRule != null) {
+        val target = editingRule
+        var name by remember(target?.id) { mutableStateOf(target?.name ?: "") }
+        var amountText by remember(target?.id) { mutableStateOf(target?.let { "%.0f".format(it.amount) } ?: "") }
+        var dayText by remember(target?.id) { mutableStateOf((target?.billingDay ?: LocalDate.now().dayOfMonth).toString()) }
+        var selectedCat by remember(target?.id) { mutableStateOf(target?.categoryName ?: "娛樂／訂閱") }
+        var note by remember(target?.id) { mutableStateOf(target?.note ?: "") }
+        var isEnabled by remember(target?.id) { mutableStateOf(target?.isEnabled ?: true) }
+        val presets = listOf("Disney+", "Netflix", "Spotify", "YouTube Premium", "iCloud+", "Apple Music", "ChatGPT")
+
+        val parsedAmount = amountText.replace(",", "").trim().toDoubleOrNull()?.takeIf { it > 0.0 }
+        val parsedDay = dayText.trim().toIntOrNull()?.takeIf { it in 1..31 }
+
+        AlertDialog(
+            onDismissRequest = { showAddRule = false; editingRule = null },
+            title = { Text(if (target == null) "新增訂閱費規則" else "編輯訂閱費規則") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text("訂閱內容（例如：Disney+）") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        presets.forEach { preset ->
+                            FilterChip(selected = name == preset, onClick = { name = preset }, label = { Text(preset, fontSize = 11.sp) })
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = amountText,
+                            onValueChange = { amountText = it },
+                            label = { Text("訂閱費用 (NT$)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier.weight(1.2f)
+                        )
+                        OutlinedTextField(
+                            value = dayText,
+                            onValueChange = { dayText = it.filter { ch -> ch.isDigit() }.take(2) },
+                            label = { Text("每月幾日 (1-31)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Text("自動帶入分類", style = MaterialTheme.typography.labelMedium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("娛樂／訂閱", "電信／網路費", "學習／書籍", "3C／家電", "其他項目").forEach { catName ->
+                            val exists = expenseCategories.firstOrNull { it.name == catName }?.name ?: catName
+                            FilterChip(selected = selectedCat == exists, onClick = { selectedCat = exists }, label = { Text(exists, fontSize = 11.sp) })
+                        }
+                    }
+                    OutlinedTextField(
+                        value = note,
+                        onValueChange = { note = it },
+                        label = { Text("備註（選填）") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("啟用自動比對帶入", style = MaterialTheme.typography.bodySmall)
+                        Switch(checked = isEnabled, onCheckedChange = { isEnabled = it })
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (parsedAmount != null && parsedDay != null) {
+                            viewModel.saveSubscription(target, name, parsedAmount, parsedDay, selectedCat, note, isEnabled)
+                            showAddRule = false
+                            editingRule = null
+                        }
+                    },
+                    enabled = name.trim().isNotEmpty() && parsedAmount != null && parsedDay != null,
+                    colors = ButtonDefaults.buttonColors(containerColor = buttonColor)
+                ) { Text("儲存") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddRule = false; editingRule = null }) { Text("取消") }
+            }
+        )
     }
 }

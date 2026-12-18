@@ -1,5 +1,6 @@
 package com.postledger.app
 
+import com.postledger.app.data.SubscriptionRuleEntity
 import com.postledger.app.data.SupportedShortcutBank
 import com.postledger.app.data.TransactionKind
 import com.postledger.app.data.TransactionRecordEntity
@@ -15,6 +16,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
@@ -126,5 +128,97 @@ class PostLedgerCoreTests {
         assertEquals("悠遊卡-TPASS", card.displayTitle)
         assertTrue(Code39Encoder.isValidMobileCarrier("/AB12345"))
         assertTrue(EInvoiceParser.isValidInvoiceNumber("AB12345678"))
+    }
+
+    @Test
+    fun matchesSubscriptionRulesByDateAndAmount() {
+        val disney = SubscriptionRuleEntity(
+            name = "Disney+",
+            amount = 260.0,
+            billingDay = 16,
+            categoryName = "娛樂／訂閱",
+            isEnabled = true
+        )
+        val disabledNetflix = SubscriptionRuleEntity(
+            name = "Netflix",
+            amount = 260.0,
+            billingDay = 16,
+            categoryName = "娛樂／訂閱",
+            isEnabled = false
+        )
+        val monthEndCloud = SubscriptionRuleEntity(
+            name = "iCloud+",
+            amount = 90.0,
+            billingDay = 31,
+            categoryName = "電信／網路費",
+            isEnabled = true
+        )
+        val rules = listOf(disabledNetflix, disney, monthEndCloud)
+
+        val matchedTx = BankNotificationParser.parse(
+            title = "中國信託消費通知",
+            body = "您尾號8899的中國信託卡於2026/12/16 09:15刷卡消費扣款NT$260元。"
+        )!!
+        val hit = BankNotificationParser.matchSubscription(matchedTx, rules)
+        assertEquals("Disney+", hit?.name)
+        assertEquals("娛樂／訂閱", hit?.categoryName)
+
+        val wrongDay = BankNotificationParser.parse(
+            title = "中國信託消費通知",
+            body = "您尾號8899的中國信託卡於2026/12/15 09:15刷卡消費扣款NT$260元。"
+        )!!
+        assertNull(BankNotificationParser.matchSubscription(wrongDay, rules))
+
+        val wrongAmount = BankNotificationParser.parse(
+            title = "中國信託消費通知",
+            body = "您尾號8899的中國信託卡於2026/12/16 09:15刷卡消費扣款NT$290元。"
+        )!!
+        assertNull(BankNotificationParser.matchSubscription(wrongAmount, rules))
+
+        val income = BankNotificationParser.parse(
+            title = "行動郵局入帳通知",
+            body = "您有一筆金額為新臺幣260元之轉入款項，時間2026/12/16 10:00。"
+        )!!
+        assertNull(BankNotificationParser.matchSubscription(income, rules))
+
+        val febEnd = BankNotificationParser.parse(
+            title = "永豐信用卡",
+            body = "卡號末四碼4321於2026/02/28 08:00刷卡消費扣款NT$90元。"
+        )!!
+        assertEquals("iCloud+", BankNotificationParser.matchSubscription(febEnd, rules)?.name)
+    }
+
+    @Test
+    fun suggestedMealCategoryOtherCategoryResolutionAndMultiCash() {
+        assertEquals("早餐費", LedgerCalculations.suggestedMealCategoryForHour(7))
+        assertEquals("早餐費", LedgerCalculations.suggestedMealCategoryForHour(10))
+        assertEquals("午餐費", LedgerCalculations.suggestedMealCategoryForHour(12))
+        assertEquals("午餐費", LedgerCalculations.suggestedMealCategoryForHour(15))
+        assertEquals("晚餐費", LedgerCalculations.suggestedMealCategoryForHour(18))
+        assertEquals("晚餐費", LedgerCalculations.suggestedMealCategoryForHour(1))
+
+        assertTrue(LedgerCalculations.isOtherCategoryName("其他項目"))
+        assertTrue(LedgerCalculations.isOtherCategoryName("其他支出"))
+        assertTrue(LedgerCalculations.isOtherCategoryName("其他收入"))
+        assertFalse(LedgerCalculations.isOtherCategoryName("午餐費"))
+        assertEquals("展覽門票", LedgerCalculations.resolveCategoryName("其他項目", "  展覽門票  "))
+        assertEquals("其他項目", LedgerCalculations.resolveCategoryName("其他項目", ""))
+        assertEquals("其他項目", LedgerCalculations.resolveCategoryName("其他項目", "   "))
+        assertEquals("家教費", LedgerCalculations.resolveCategoryName("其他收入", "家教費"))
+        assertEquals("午餐費", LedgerCalculations.resolveCategoryName("午餐費", "不應覆蓋"))
+
+        val bills = WalletAccountEntity(id = "c1", walletTypeRaw = WalletType.CASH.rawValue, name = "鈔票袋", initialBalance = 2000.0, sortOrder = 0)
+        val coins = WalletAccountEntity(id = "c2", walletTypeRaw = WalletType.CASH.rawValue, name = "零錢袋", initialBalance = 350.0, sortOrder = 1)
+        val hidden = WalletAccountEntity(id = "c3", walletTypeRaw = WalletType.CASH.rawValue, name = "隱藏備用金", initialBalance = 5000.0, isVisibleOnDashboard = false, sortOrder = 2)
+        val wallets = listOf(bills, coins, hidden)
+        val records = listOf(
+            // Legacy nil walletAccountId cash expense -> only attributed to primary cash wallet (鈔票袋)
+            TransactionRecordEntity(walletTypeRaw = WalletType.CASH.rawValue, kindRaw = TransactionKind.EXPENSE.rawValue, amount = 100.0, categoryName = "早餐費", walletAccountId = null),
+            TransactionRecordEntity(walletTypeRaw = WalletType.CASH.rawValue, kindRaw = TransactionKind.EXPENSE.rawValue, amount = 50.0, categoryName = "飲料費", walletAccountId = coins.id, walletNameSnapshot = coins.name)
+        )
+        assertEquals(1900.0, LedgerCalculations.balance(bills, records, wallets), 0.001)
+        assertEquals(300.0, LedgerCalculations.balance(coins, records, wallets), 0.001)
+        val assets = LedgerCalculations.totalAssets(wallets, emptyList(), records)
+        assertEquals(2200.0, assets.cashTotal, 0.001)
     }
 }
