@@ -110,11 +110,28 @@ final class AppContainer {
         // income/expense statements while preserving exact wallet balances and keeping fee records intact.
         WalletBalanceService.migrateLegacyTransfersIfNeeded(existingTransactions)
 
-        // 2. Category seeding & v1 "車票" -> 三鐵 + 輕軌 + 公車／客運 upgrade:
+        // 2. Category seeding & lossless upgrades:
+        //    - v1 "車票" -> archived in favor of 三鐵 + 輕軌 + 公車／客運
+        //    - v2.0.2 "其他支出" / "其他收入" -> unified as "其他項目" (supporting inline custom input)
         let existingCategories = (try? context.fetch(FetchDescriptor<CategoryItem>())) ?? []
-        let existingNames = Set(existingCategories.map(\.name))
 
-        for seed in defaultCategories where !existingNames.contains(seed.name) {
+        let hasOtherExpense = existingCategories.contains(where: { !$0.isIncome && $0.name == "其他項目" })
+        if !hasOtherExpense,
+           let legacyOtherExpense = existingCategories.first(where: { !$0.isIncome && $0.isSystemDefault && $0.name == "其他支出" }) {
+            legacyOtherExpense.name = "其他項目"
+        }
+
+        let hasOtherIncome = existingCategories.contains(where: { $0.isIncome && $0.name == "其他項目" })
+        if !hasOtherIncome,
+           let legacyOtherIncome = existingCategories.first(where: { $0.isIncome && $0.isSystemDefault && $0.name == "其他收入" }) {
+            legacyOtherIncome.name = "其他項目"
+        }
+
+        let existingKeys = Set(existingCategories.map { "\($0.isIncome ? "I" : "E")::\($0.name)" })
+
+        for seed in defaultCategories {
+            let key = "\(seed.isIncome ? "I" : "E")::\(seed.name)"
+            guard !existingKeys.contains(key) else { continue }
             context.insert(CategoryItem(
                 name: seed.name,
                 icon: seed.icon,
@@ -186,7 +203,7 @@ final class AppContainer {
         CategorySeed(name: "運動／健身", icon: "figure.run", colorHex: "#059669", isIncome: false, isTransport: false, sortOrder: 46),
         CategorySeed(name: "寵物", icon: "pawprint.fill", colorHex: "#D97706", isIncome: false, isTransport: false, sortOrder: 47),
         CategorySeed(name: "手續費／稅金", icon: "doc.plaintext.fill", colorHex: "#475569", isIncome: false, isTransport: false, sortOrder: 48),
-        CategorySeed(name: "其他支出", icon: "ellipsis.circle.fill", colorHex: "#6B7280", isIncome: false, isTransport: false, sortOrder: 49),
+        CategorySeed(name: "其他項目", icon: "ellipsis.circle.fill", colorHex: "#6B7280", isIncome: false, isTransport: false, sortOrder: 49),
 
         // 收入
         CategorySeed(name: "薪資／獎金", icon: "banknote.fill", colorHex: "#15803D", isIncome: true, isTransport: false, sortOrder: 100),
@@ -194,6 +211,6 @@ final class AppContainer {
         CategorySeed(name: "利息／投資", icon: "chart.line.uptrend.xyaxis", colorHex: "#0D9488", isIncome: true, isTransport: false, sortOrder: 102),
         CategorySeed(name: "退款／退費", icon: "arrow.uturn.backward.circle.fill", colorHex: "#0284C7", isIncome: true, isTransport: false, sortOrder: 103),
         CategorySeed(name: "發票中獎", icon: "sparkles", colorHex: "#F59E0B", isIncome: true, isTransport: false, sortOrder: 104),
-        CategorySeed(name: "其他收入", icon: "plus.circle.fill", colorHex: "#16A34A", isIncome: true, isTransport: false, sortOrder: 105)
+        CategorySeed(name: "其他項目", icon: "plus.circle.fill", colorHex: "#16A34A", isIncome: true, isTransport: false, sortOrder: 105)
     ]
 }

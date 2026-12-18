@@ -150,8 +150,13 @@ struct InvoiceCenterView: View {
                     initialWalletAccountID: draft.walletAccount?.id,
                     availableWallets: activeWallets,
                     categories: categories.filter { !$0.isIncome && !$0.archived }
-                ) { wallet, category in
-                    confirmImportInvoice(draft.invoice, into: wallet, category: category)
+                ) { wallet, category, resolvedCategoryName in
+                    confirmImportInvoice(
+                        draft.invoice,
+                        into: wallet,
+                        category: category,
+                        resolvedCategoryName: resolvedCategoryName
+                    )
                 }
             }
             .confirmationDialog(
@@ -491,13 +496,18 @@ struct InvoiceCenterView: View {
         return added
     }
 
-    private func confirmImportInvoice(_ invoice: InvoiceRecord, into wallet: WalletAccount, category: CategoryItem) {
+    private func confirmImportInvoice(
+        _ invoice: InvoiceRecord,
+        into wallet: WalletAccount,
+        category: CategoryItem,
+        resolvedCategoryName: String
+    ) {
         let tx = TransactionRecord(
             walletType: wallet.walletType,
             kind: .expense,
             amount: invoice.amount,
             date: invoice.date,
-            categoryName: category.name,
+            categoryName: resolvedCategoryName,
             categoryIcon: category.icon,
             isTransport: category.isTransport,
             note: invoice.itemsSummary.isEmpty ? "發票 \(invoice.invoiceNumber)" : "\(invoice.itemsSummary)（\(invoice.invoiceNumber)）",
@@ -556,17 +566,18 @@ private struct InvoiceToWalletSheet: View {
     let invoice: InvoiceRecord
     let availableWallets: [WalletAccount]
     let categories: [CategoryItem]
-    let onConfirm: (WalletAccount, CategoryItem) -> Void
+    let onConfirm: (WalletAccount, CategoryItem, String) -> Void
 
     @State private var selectedWalletID: UUID?
     @State private var selectedCategoryID: UUID?
+    @State private var customOtherCategoryName: String = ""
 
     init(
         invoice: InvoiceRecord,
         initialWalletAccountID: UUID?,
         availableWallets: [WalletAccount],
         categories: [CategoryItem],
-        onConfirm: @escaping (WalletAccount, CategoryItem) -> Void
+        onConfirm: @escaping (WalletAccount, CategoryItem, String) -> Void
     ) {
         self.invoice = invoice
         self.availableWallets = availableWallets
@@ -607,6 +618,12 @@ private struct InvoiceToWalletSheet: View {
                                 .tag(UUID?.some(category.id))
                         }
                     }
+
+                    if let currentCat = categories.first(where: { $0.id == selectedCategoryID }),
+                       WalletBalanceService.isOtherCategoryName(currentCat.name) {
+                        TextField("自訂消費項目名稱（留空維持「其他項目」）", text: $customOtherCategoryName)
+                            .submitLabel(.done)
+                    }
                 }
             }
             .navigationTitle("發票入帳")
@@ -616,10 +633,14 @@ private struct InvoiceToWalletSheet: View {
                     Button("取消") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("確認入帳") {
+                    Button("完成") {
                         if let wallet = availableWallets.first(where: { $0.id == selectedWalletID }) ?? availableWallets.first,
                            let cat = categories.first(where: { $0.id == selectedCategoryID }) ?? categories.first {
-                            onConfirm(wallet, cat)
+                            let resolvedName = WalletBalanceService.resolveCategoryName(
+                                selectedCategoryName: cat.name,
+                                customOtherInput: customOtherCategoryName
+                            )
+                            onConfirm(wallet, cat, resolvedName)
                         }
                         dismiss()
                     }

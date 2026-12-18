@@ -500,7 +500,7 @@ struct PostNotificationParser: Sendable {
             if text.contains("息") { return ("利息／投資", "chart.line.uptrend.xyaxis", false) }
             if text.contains("退") { return ("退款／退費", "arrow.uturn.backward.circle.fill", false) }
             if text.contains("中獎") { return ("發票中獎", "sparkles", false) }
-            return ("其他收入", "plus.circle.fill", false)
+            return ("其他項目", "plus.circle.fill", false)
         }
 
         // Remove "手續費0元" / "免手續費" before matching fee category so zero-fee transfers aren't misclassified.
@@ -532,7 +532,7 @@ struct PostNotificationParser: Sendable {
                 return (rule.name, rule.icon, rule.isTransport)
             }
         }
-        return ("其他支出", "ellipsis.circle.fill", false)
+        return ("其他項目", "ellipsis.circle.fill", false)
     }
 
     private static func firstCapture(pattern: String, in text: String) -> String? {

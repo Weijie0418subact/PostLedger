@@ -29,6 +29,7 @@ struct DashboardView: View {
 
     @State private var selectedBankID: UUID?
     @State private var selectedCashID: UUID?
+    @State private var walletSwipeHapticCount: Int = 0
     @State private var editorDraft: NewTransactionTarget?
     @State private var editingTransaction: TransactionRecord?
     @State private var reconcilingWallet: WalletAccount?
@@ -165,12 +166,21 @@ struct DashboardView: View {
             .onChange(of: activeCashWallets.map(\.id)) { _, _ in
                 syncWalletCarouselSelections()
             }
-            .onChange(of: selectedBankID) { _, newID in
+            .onChange(of: selectedBankID) { oldID, newID in
                 if let newID { featuredBankIDString = newID.uuidString }
+                if let oldID, let newID, oldID != newID,
+                   activeBanks.contains(where: { $0.id == oldID }) {
+                    walletSwipeHapticCount += 1
+                }
             }
-            .onChange(of: selectedCashID) { _, newID in
+            .onChange(of: selectedCashID) { oldID, newID in
                 if let newID { featuredCashIDString = newID.uuidString }
+                if let oldID, let newID, oldID != newID,
+                   activeCashWallets.contains(where: { $0.id == oldID }) {
+                    walletSwipeHapticCount += 1
+                }
             }
+            .sensoryFeedback(.selection, trigger: walletSwipeHapticCount)
             .sheet(item: $editorDraft) { target in
                 TransactionEditorView(initialWalletAccount: target.wallet)
             }
@@ -727,6 +737,7 @@ private struct DashboardTransitCarouselView: View {
     let onTapEditInfo: (TransitCard) -> Void
 
     @State private var selectedCardID: UUID?
+    @State private var cardSwipeHapticCount: Int = 0
     @State private var containerWidth: CGFloat = 0
 
     private var activeIndex: Int {
@@ -934,6 +945,13 @@ private struct DashboardTransitCarouselView: View {
         .onChange(of: cards.map(\.id)) { _, _ in
             syncSelectionIfNeeded()
         }
+        .onChange(of: selectedCardID) { oldID, newID in
+            if let oldID, let newID, oldID != newID,
+               cards.contains(where: { $0.id == oldID }) {
+                cardSwipeHapticCount += 1
+            }
+        }
+        .sensoryFeedback(.selection, trigger: cardSwipeHapticCount)
     }
 
     private func syncSelectionIfNeeded() {

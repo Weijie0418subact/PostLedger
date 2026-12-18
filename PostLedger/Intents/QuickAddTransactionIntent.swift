@@ -17,7 +17,7 @@ struct QuickAddTransactionIntent: AppIntent {
     @Parameter(title: "金額")
     var amount: Double
 
-    @Parameter(title: "分類名稱", default: "其他支出")
+    @Parameter(title: "分類名稱", default: "其他項目")
     var categoryName: String
 
     @Parameter(title: "備註")
@@ -35,7 +35,7 @@ struct QuickAddTransactionIntent: AppIntent {
         let effectiveKind: TransactionKind = (kind == .reconciliation || kind == .transfer) ? .expense : kind
         let resolvedCategoryName: String
         if categoryName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            resolvedCategoryName = effectiveKind == .income ? "其他收入" : "其他支出"
+            resolvedCategoryName = "其他項目"
         } else {
             resolvedCategoryName = categoryName
         }

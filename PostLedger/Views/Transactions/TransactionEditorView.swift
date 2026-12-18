@@ -28,6 +28,12 @@ struct TransactionEditorView: View {
     @State private var markReviewed: Bool
     @State private var includeInIncomeExpense: Bool
     @State private var userManuallyPickedCategory: Bool
+    @State private var customOtherCategoryName: String = ""
+    @FocusState private var isCustomOtherFieldFocused: Bool
+
+    private var isOtherCategorySelected: Bool {
+        WalletBalanceService.isOtherCategoryName(selectedCategoryName)
+    }
 
     init(initialWallet: WalletType = .cash, existingTransaction: TransactionRecord? = nil) {
         self.existingTransaction = existingTransaction
@@ -184,8 +190,15 @@ struct TransactionEditorView: View {
                             ForEach(availableCategories) { category in
                                 let isSelected = (selectedCategoryName == category.name)
                                 Button {
-                                    selectedCategoryName = category.name
-                                    userManuallyPickedCategory = true
+                                    withAnimation(.snappy(duration: 0.2)) {
+                                        selectedCategoryName = category.name
+                                        userManuallyPickedCategory = true
+                                    }
+                                    if WalletBalanceService.isOtherCategoryName(category.name) {
+                                        isCustomOtherFieldFocused = true
+                                    } else {
+                                        isCustomOtherFieldFocused = false
+                                    }
                                 } label: {
                                     VStack(spacing: 5) {
                                         Image(systemName: category.icon)
@@ -209,6 +222,47 @@ struct TransactionEditorView: View {
                             }
                         }
                         .padding(.vertical, 4)
+
+                        if isOtherCategorySelected {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "pencil.line")
+                                        .foregroundStyle(themeManager.buttonColor)
+                                    TextField(
+                                        kind == .income
+                                            ? "輸入自訂收入項目名稱（選填）"
+                                            : "輸入自訂消費項目名稱（選填）",
+                                        text: $customOtherCategoryName
+                                    )
+                                    .focused($isCustomOtherFieldFocused)
+                                    .submitLabel(.done)
+
+                                    if !customOtherCategoryName.isEmpty {
+                                        Button {
+                                            customOtherCategoryName = ""
+                                        } label: {
+                                            Image(systemName: "xmark.circle.fill")
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 10)
+                                .background(themeManager.buttonColor.opacity(0.08))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .stroke(themeManager.buttonColor.opacity(0.45), lineWidth: 1)
+                                )
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                                Text("若未輸入直接按「完成」，項目名稱將維持「其他項目」。")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.top, 2)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                        }
                     }
                 }
 
@@ -239,7 +293,7 @@ struct TransactionEditorView: View {
                     Button("取消") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("儲存") {
+                    Button("完成") {
                         saveRecord()
                     }
                     .tint(themeManager.buttonColor)
@@ -253,6 +307,17 @@ struct TransactionEditorView: View {
                     } else {
                         selectedWalletAccountID = activeWallets.first(where: { $0.walletType == initialWalletType })?.id
                             ?? activeWallets.first?.id
+                    }
+                }
+                if let tx = existingTransaction, tx.kind != .reconciliation {
+                    let otherCatName = availableCategories
+                        .first(where: { WalletBalanceService.isOtherCategoryName($0.name) })?.name ?? "其他項目"
+                    if WalletBalanceService.isOtherCategoryName(tx.categoryName) {
+                        selectedCategoryName = otherCatName
+                        customOtherCategoryName = ""
+                    } else if !availableCategories.contains(where: { $0.name == tx.categoryName }) {
+                        selectedCategoryName = otherCatName
+                        customOtherCategoryName = tx.categoryName
                     }
                 }
             }
@@ -284,9 +349,19 @@ struct TransactionEditorView: View {
         let resolvedWallet = selectedWalletAccount
         let walletType = resolvedWallet?.walletType ?? fallbackWalletType
 
-        let matched = categories.first(where: { $0.name == selectedCategoryName })
+        let wantIncome = (kind == .income)
+        let finalCategoryName = (kind == .reconciliation)
+            ? "校正回歸"
+            : WalletBalanceService.resolveCategoryName(
+                selectedCategoryName: selectedCategoryName,
+                customOtherInput: customOtherCategoryName
+            )
+        let matched = categories.first(where: { $0.name == finalCategoryName && $0.isIncome == wantIncome })
+            ?? categories.first(where: { $0.name == selectedCategoryName && $0.isIncome == wantIncome })
+            ?? categories.first(where: { $0.name == finalCategoryName })
+            ?? categories.first(where: { $0.name == selectedCategoryName })
         let icon = kind == .reconciliation ? "slider.horizontal.3" : (matched?.icon ?? "tag.fill")
-        let isTransport = kind == .expense && (matched?.isTransport ?? WalletBalanceService.isTransportCategoryName(selectedCategoryName))
+        let isTransport = kind == .expense && (matched?.isTransport ?? WalletBalanceService.isTransportCategoryName(finalCategoryName))
 
         if let tx = existingTransaction {
             tx.walletType = walletType
@@ -296,7 +371,7 @@ struct TransactionEditorView: View {
             tx.kind = kind
             tx.amount = (kind == .reconciliation || kind == .transfer) ? amount : abs(amount)
             tx.date = date
-            tx.categoryName = (kind == .reconciliation) ? "校正回歸" : selectedCategoryName
+            tx.categoryName = finalCategoryName
             tx.categoryIcon = icon
             tx.isTransport = isTransport
             tx.merchant = merchant.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -308,7 +383,7 @@ struct TransactionEditorView: View {
                 kind: kind,
                 amount: abs(amount),
                 date: date,
-                categoryName: selectedCategoryName,
+                categoryName: finalCategoryName,
                 categoryIcon: icon,
                 isTransport: isTransport,
                 note: note.trimmingCharacters(in: .whitespacesAndNewlines),

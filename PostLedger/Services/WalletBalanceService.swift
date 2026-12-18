@@ -524,4 +524,27 @@ enum WalletBalanceService {
             return "晚餐費"
         }
     }
+
+    // MARK: - Custom "Other" Category Resolution (v2.0.2)
+
+    /// Returns true if the given category name represents the generic "其他項目" option
+    /// (including legacy "其他支出" / "其他收入" names for seamless migration).
+    static func isOtherCategoryName(_ name: String) -> Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed == "其他項目" || trimmed == "其他支出" || trimmed == "其他收入"
+    }
+
+    /// Resolves the final category name when saving a transaction.
+    /// If "其他項目" is selected and the user typed a custom name, returns that trimmed name;
+    /// if the user left it blank and tapped Done, keeps "其他項目".
+    static func resolveCategoryName(
+        selectedCategoryName: String,
+        customOtherInput: String
+    ) -> String {
+        guard isOtherCategoryName(selectedCategoryName) else {
+            return selectedCategoryName
+        }
+        let trimmed = customOtherInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "其他項目" : trimmed
+    }
 }

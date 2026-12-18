@@ -186,7 +186,9 @@ struct SettingsView: View {
                 }
 
                 Section("關於郵袋記帳") {
-                    LabeledContent("App 版本", value: AppVersionInfo.versionString)
+                    LabeledContent("App 版本") {
+                        AppVersionBadgeView(badgeTint: themeManager.primaryColor)
+                    }
                 }
             }
             .navigationTitle("設定")

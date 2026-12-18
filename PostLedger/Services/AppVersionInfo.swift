@@ -1,8 +1,42 @@
 import Foundation
+import SwiftUI
 
 enum AppVersionInfo {
-    static let versionString = "v2.0.1(beta)[build 8]"
-    static let shortVersion = "2.0.1(beta)"
-    static let buildNumber = "8"
-    static let editionTitle = "iOS 2.0.1 Beta"
+    static let displayVersion = "v2.0.2"
+    static let buildBadgeText = "build9"
+    static let versionString = "v2.0.2[build9]"
+    static let shortVersion = "2.0.2"
+    static let buildNumber = "9"
+    static let editionTitle = "iOS 2.0.2 Little Upgrade"
+}
+
+/// Displays the semantic version paired with a rounded-rectangle build badge (e.g. `v2.0.2` `[build9]`).
+struct AppVersionBadgeView: View {
+    var versionFont: Font = .body
+    var badgeFont: Font = .caption.weight(.semibold).monospacedDigit()
+    var badgeTint: Color = .secondary
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(AppVersionInfo.displayVersion)
+                .font(versionFont)
+                .foregroundStyle(.secondary)
+
+            Text(AppVersionInfo.buildBadgeText)
+                .font(badgeFont)
+                .foregroundStyle(badgeTint)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2.5)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(badgeTint.opacity(0.14))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(badgeTint.opacity(0.30), lineWidth: 0.75)
+                )
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(AppVersionInfo.displayVersion) \(AppVersionInfo.buildBadgeText)")
+    }
 }

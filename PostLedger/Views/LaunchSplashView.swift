@@ -129,10 +129,12 @@ struct LaunchSplashView: View {
 
                 Spacer()
 
-                Text(AppVersionInfo.versionString)
-                    .font(.caption2.monospaced())
-                    .foregroundStyle(.secondary)
-                    .padding(.bottom, 24)
+                AppVersionBadgeView(
+                    versionFont: .caption2.monospaced(),
+                    badgeFont: .caption2.weight(.semibold).monospaced(),
+                    badgeTint: .secondary
+                )
+                .padding(.bottom, 24)
             }
         }
         .task {

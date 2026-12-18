@@ -264,4 +264,40 @@ final class WalletBalanceAndQuarterTests: XCTestCase {
         XCTAssertEqual(assets.cashTotal, 2200, accuracy: 0.001)
         XCTAssertEqual(assets.total, 2200, accuracy: 0.001)
     }
+
+    func testOtherCategoryCustomInputAndFallback() {
+        XCTAssertTrue(WalletBalanceService.isOtherCategoryName("其他項目"))
+        XCTAssertTrue(WalletBalanceService.isOtherCategoryName("其他支出"))
+        XCTAssertTrue(WalletBalanceService.isOtherCategoryName("其他收入"))
+        XCTAssertFalse(WalletBalanceService.isOtherCategoryName("午餐費"))
+
+        // Custom text entered -> trimmed custom name
+        XCTAssertEqual(
+            WalletBalanceService.resolveCategoryName(selectedCategoryName: "其他項目", customOtherInput: "  展覽門票  "),
+            "展覽門票"
+        )
+        // Left blank or whitespace -> stays "其他項目"
+        XCTAssertEqual(
+            WalletBalanceService.resolveCategoryName(selectedCategoryName: "其他項目", customOtherInput: ""),
+            "其他項目"
+        )
+        XCTAssertEqual(
+            WalletBalanceService.resolveCategoryName(selectedCategoryName: "其他項目", customOtherInput: "   "),
+            "其他項目"
+        )
+        // Legacy "其他支出"/"其他收入" also resolve cleanly
+        XCTAssertEqual(
+            WalletBalanceService.resolveCategoryName(selectedCategoryName: "其他收入", customOtherInput: "家教費"),
+            "家教費"
+        )
+        XCTAssertEqual(
+            WalletBalanceService.resolveCategoryName(selectedCategoryName: "其他支出", customOtherInput: ""),
+            "其他項目"
+        )
+        // Non-other category ignores customOtherInput
+        XCTAssertEqual(
+            WalletBalanceService.resolveCategoryName(selectedCategoryName: "午餐費", customOtherInput: "不應覆蓋"),
+            "午餐費"
+        )
+    }
 }

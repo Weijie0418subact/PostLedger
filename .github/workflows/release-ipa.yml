@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release Tag 名稱（例如 v2.0.1-beta 或 v2.0.0）'
+        description: 'Release Tag 名稱（例如 v2.0.2 或 v2.0.0）'
         required: true
-        default: 'v2.0.1-beta'
+        default: 'v2.0.2'
       ios_only:
         description: '僅編譯並發布 iOS IPA（略過 Android APK）'
         type: boolean
@@ -60,7 +60,7 @@ jobs:
 
   build-android:
     name: Build Android APK (AOS 1.0.0)
-    if: ${{ !(contains(github.ref_name, 'beta') || contains(github.ref_name, 'ios') || (github.event_name == 'workflow_dispatch' && inputs.ios_only == true)) }}
+    if: ${{ !(github.ref_name == 'v2.0.2' || contains(github.ref_name, 'beta') || contains(github.ref_name, 'ios') || (github.event_name == 'workflow_dispatch' && inputs.ios_only == true)) }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -155,7 +155,26 @@ jobs:
             fi
           fi
 
-          if [ "$TAG" = "v2.0.1-beta" ]; then
+          if [ "$TAG" = "v2.0.2" ]; then
+            RELEASE_TITLE="郵袋記帳 v2.0.2 [build9]（iOS 小改版更新）"
+            cat > release_notes.md <<'NOTES'
+          ## 郵袋記帳 PostLedger `v2.0.2 [build9]`（iOS Little Upgrade）
+
+          本版本為 **iOS 專屬小改版更新**（僅編譯與發布 iOS `.ipa`，Android 維持 `v2.0.0 / AOS 1.0.0`），優化卡片滑動觸覺回饋、版本標籤視覺與「其他項目」即時自訂輸入體驗。
+
+          ### 📦 下載檔案
+          | 平台 | 版本號 | 檔案名稱 | 安裝方式 |
+          | :--- | :--- | :--- | :--- |
+          | **iOS (iOS 27+)** | `v2.0.2 [build9]` | `PostLedger.ipa` | 透過 SideStore / AltStore / LiveContainer 側載覆蓋安裝 |
+
+          ### ✨ 本版更新內容
+          1. **卡片左右滑動微小震動回饋**：主頁左右滑動切換 **銀行帳戶**、**現金袋（錢包）** 與 **電子票證（悠遊卡）** 卡片時，同步觸發系統細膩觸覺回饋（`.sensoryFeedback(.selection)`），手感更俐落。
+          2. **版本號圓角矩形標籤樣式（`v2.0.2 [build9]`）**：於「設定 → 關於郵袋記帳」與開機頁以 `v2.0.2` 搭配圓角矩形背景膠囊標示 `build9`。
+          3. **消費／收入「其他項目」可自訂輸入**：記帳或發票入帳時選取「其他項目」，立即展開自訂名稱輸入框供使用者輸入（例如展覽門票、家教費等）；若未輸入直接按「完成」，項目名稱則維持「其他項目」，並自動無損升級舊版「其他支出／其他收入」。
+
+          > **iOS 無損升級提醒**：若裝置已安裝舊版郵袋記帳（`v2.0.1-beta` / `v2.0.0` / `v1.3.0B` 等），**請勿刪除舊 App**，維持相同 Bundle ID（`com.postledger.app`）直接覆蓋安裝即可完整保留所有資料。
+          NOTES
+          elif [ "$TAG" = "v2.0.1-beta" ]; then
             RELEASE_TITLE="郵袋記帳 v2.0.1(beta)[build 8]（iOS 測試版）"
             cat > release_notes.md <<'NOTES'
           ## 郵袋記帳 PostLedger `v2.0.1(beta)[build 8]`（iOS 專屬 Beta 更新）

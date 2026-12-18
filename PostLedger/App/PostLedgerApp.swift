@@ -101,7 +101,7 @@ struct PostLedgerApp: App {
             let wallet = WalletType(rawValue: queryItems["wallet"] ?? "") ?? .cash
             let kind = TransactionKind(rawValue: queryItems["kind"] ?? "") ?? .expense
             let effectiveKind: TransactionKind = (kind == .reconciliation || kind == .transfer) ? .expense : kind
-            let category = queryItems["category"] ?? (effectiveKind == .income ? "其他收入" : "其他支出")
+            let category = queryItems["category"] ?? "其他項目"
             let note = queryItems["note"] ?? ""
 
             let wallets = (try? context.fetch(FetchDescriptor<WalletAccount>(
