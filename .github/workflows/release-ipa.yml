@@ -36,33 +36,36 @@ jobs:
       - name: Verify Xcode toolchain
         run: xcodebuild -version
 
-      - name: Compile and run iOS unit tests (PostLedgerTests)
+      - name: Verify PostLedgerTests (run XCTest or compile against iphoneos SDK)
         run: |
-          SIM_UDID=$(xcrun simctl list devices available -j 2>/dev/null | python3 -c "import sys,json; d=json.load(sys.stdin).get('devices',{}); ids=[x['udid'] for k,v in d.items() if 'iOS' in k for x in v if x.get('isAvailable') and 'iPhone' in x.get('name','')]; print(ids[0] if ids else '')" || echo "")
-          if [ -n "$SIM_UDID" ]; then
-            echo "Running XCTest suite on iPhone Simulator ($SIM_UDID)..."
+          DEST_OUTPUT=$(xcodebuild -showdestinations -project PostLedger.xcodeproj -scheme PostLedger 2>&1 || true)
+          SIM_ID=$(echo "$DEST_OUTPUT" | grep "platform:iOS Simulator" | grep -v "placeholder" | sed -n 's/.*id:\([^, }]*\).*/\1/p' | head -n 1 || true)
+          if [ -n "$SIM_ID" ]; then
+            echo "Running XCTest suite on iOS Simulator ($SIM_ID)..."
             xcodebuild test \
               -project PostLedger.xcodeproj \
               -scheme PostLedger \
-              -destination "platform=iOS Simulator,id=$SIM_UDID" \
+              -destination "platform=iOS Simulator,id=$SIM_ID" \
               -derivedDataPath build-test \
               CODE_SIGN_STYLE=Manual \
               CODE_SIGN_IDENTITY="" \
               CODE_SIGNING_REQUIRED=NO \
               CODE_SIGNING_ALLOWED=NO
           else
-            echo "No iOS Simulator runtime found; verifying PostLedgerTests compilation..."
+            echo "No Simulator runtime installed on runner; compiling PostLedgerTests against iphoneos SDK..."
             xcodebuild build-for-testing \
               -project PostLedger.xcodeproj \
               -scheme PostLedger \
-              -sdk iphonesimulator \
-              -destination 'generic/platform=iOS Simulator' \
+              -configuration Debug \
+              -sdk iphoneos \
+              -destination 'generic/platform=iOS' \
               -derivedDataPath build-test \
               CODE_SIGN_STYLE=Manual \
               CODE_SIGN_IDENTITY="" \
               CODE_SIGNING_REQUIRED=NO \
               CODE_SIGNING_ALLOWED=NO
           fi
+          rm -rf build-test
 
       - name: Build unsigned iOS Release app
         run: |
