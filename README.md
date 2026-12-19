@@ -182,5 +182,5 @@ gradle -p android assembleRelease
 | **`v2.0.2` `[build9]`** | iOS 小改版 | 卡片左右滑動微小震動回饋、圓角矩形 build 版本標籤、「其他項目」即時自訂輸入（見 [Releases](https://github.com/Weijie0418subact/PostLedger/releases/tag/v2.0.2)） |
 | **`v2.0.1(beta)[build 8]`** | iOS 測試版 | 訂閱費自動帶入、依時間預選早／午／晚餐、多現金袋、主頁銀行／現金左右滑動切換與開發者備忘錄（見 [Releases](https://github.com/Weijie0418subact/PostLedger/releases/tag/v2.0.1-beta)） |
 | **`v2.0.0` (`AOS 1.0.0`)** | 雙平台正式版 | 6 款替代 App 圖示切換、原生 Android 版登場與雙平台 GitHub Actions 自動編譯發布（見 [Releases](https://github.com/Weijie0418subact/PostLedger/releases/tag/v2.0.0)） |
-| **`v1.3.0B-beta` / `v1.3.0a-beta`** | iOS | 電子票證 `票證類型-卡片名稱` 顯示、提款互轉僅手續費入明細、週明細、中信／永豐捷徑、3D 票證輪播與高鐵快速新增車票 |
-| **`ver1.0.0` – `ver1.0.1d-beta`** | iOS | 初版雙錢包、行動郵局捷徑、載具發票、交通四期季報、總資產看板、多銀行遷移與主題色盤 |
+| **`v1.3.0B-beta` <br> `v1.3.0a-beta`** | iOS | 電子票證 `票證類型-卡片名稱` 顯示、提款互轉僅手續費入明細、週明細、中信／永豐捷徑、3D 票證輪播與高鐵快速新增車票 |
+| **`ver1.0.1d`<br>  `ver1.0.1c`<br>`ver1.0.1b`<br>`ver1.0.0`** | iOS | 初版雙錢包、行動郵局捷徑、載具發票、交通四期季報、總資產看板、多銀行遷移與主題色盤 |
