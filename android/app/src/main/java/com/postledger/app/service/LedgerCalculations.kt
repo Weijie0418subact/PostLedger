@@ -23,20 +23,39 @@ object CurrencyFormatter {
     private val decimalFormat = DecimalFormat("#,##0.##")
 
     fun format(amount: Double, showSign: Boolean = false): String {
-        val absVal = abs(amount)
-        val isWhole = absVal % 1.0 == 0.0
+        if (!amount.isFinite()) return "NT$ 0"
+        val rounded = kotlin.math.round(amount * 100.0) / 100.0
+        if (abs(rounded) < 0.005) return "NT$ 0"
+        val absVal = abs(rounded)
+        val isWhole = abs(absVal - kotlin.math.round(absVal)) < 0.0001
         val numberStr = if (isWhole) wholeFormat.format(absVal) else decimalFormat.format(absVal)
         val base = "NT$ $numberStr"
         return if (showSign) {
-            when {
-                amount > 0 -> "+$base"
-                amount < 0 -> "-$base"
-                else -> base
-            }
+            if (rounded > 0) "+$base" else "-$base"
         } else {
-            if (amount < 0) "-$base" else base
+            if (rounded < 0) "-$base" else base
         }
     }
+
+    fun editableString(value: Double): String {
+        if (!value.isFinite()) return "0"
+        val rounded = kotlin.math.round(value * 100.0) / 100.0
+        if (abs(rounded) < 0.005) return "0"
+        return if (abs(rounded - kotlin.math.round(rounded)) < 0.0001) {
+            rounded.roundToLong().toString()
+        } else {
+            decimalFormat.format(rounded).replace(",", "")
+        }
+    }
+
+    fun parseAmount(raw: String): Double? {
+        val cleaned = raw.replace(",", "").replace("NT$", "", ignoreCase = true).replace("$", "").trim()
+        if (cleaned.isEmpty()) return null
+        return cleaned.toDoubleOrNull()?.takeIf { it.isFinite() }
+    }
+
+    fun parsePositiveAmount(raw: String): Double? =
+        parseAmount(raw)?.takeIf { it > 0.0 }
 }
 
 data class WalletSummary(

@@ -2,6 +2,7 @@ package com.postledger.app.service
 
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.Base64
 
 data class ParsedInvoice(
     val invoiceNumber: String,
@@ -22,7 +23,7 @@ object EInvoiceParser {
      */
     fun parseQRCode(payload: String): ParsedInvoice? {
         val text = payload.trim()
-        if (text.length < 77) return null
+        if (text.length < 77 || text.startsWith("**")) return null
 
         val invNo = text.substring(0, 10).uppercase()
         if (!isValidInvoiceNumber(invNo)) return null
@@ -32,8 +33,12 @@ object EInvoiceParser {
         val day = text.substring(15, 17).toIntOrNull() ?: return null
 
         val totalHex = text.substring(29, 37)
-        val amount = totalHex.toLongOrNull(16)?.toDouble() ?: return null
-        if (amount <= 0.0) return null
+        val salesHex = text.substring(21, 29)
+        val totalAmount = totalHex.toLongOrNull(16) ?: 0L
+        val salesAmount = salesHex.toLongOrNull(16) ?: 0L
+        val effective = if (totalAmount > 0L) totalAmount else salesAmount
+        if (effective <= 0L) return null
+        val amount = effective.toDouble()
 
         val sellerTaxId = text.substring(45, 53)
         val dateMillis = runCatching {
@@ -44,23 +49,65 @@ object EInvoiceParser {
                 .toEpochMilli()
         }.getOrElse { System.currentTimeMillis() }
 
-        val itemsSummary = if (text.length > 77) {
-            val extra = text.substring(77).split(":").filter { it.isNotBlank() }
-            if (extra.size >= 5) {
-                extra.drop(3).chunked(3).mapNotNull { chunk ->
-                    val name = chunk.getOrNull(0)?.trim()
-                    if (!name.isNullOrBlank()) name else null
-                }.joinToString("、")
-            } else ""
-        } else ""
+        val itemsSummary = if (text.length > 77) parseQRExtraItems(text.substring(77)) else ""
 
         return ParsedInvoice(
             invoiceNumber = invNo,
             dateMillis = dateMillis,
-            sellerName = "商店 (統編 $sellerTaxId)",
+            sellerName = if (sellerTaxId == "00000000") "電子發票商店" else "統編 $sellerTaxId",
             amount = amount,
             itemsSummary = itemsSummary
         )
+    }
+
+    private fun parseQRExtraItems(extra: String): String {
+        val stripped = extra.trim().removePrefix(":")
+        if (stripped.isEmpty()) return ""
+        val tokens = stripped.split(":").map { it.trim() }
+        if (tokens.size < 3) return ""
+
+        var encodingFlag = 1 // 0=Big5, 1=UTF-8, 2=Base64
+        var startIdx = 0
+
+        if (tokens.size >= 6 && tokens[1].toIntOrNull() != null && tokens[2].toIntOrNull() != null) {
+            val flag = tokens.getOrNull(3)?.toIntOrNull()
+            if (tokens.size >= 7 && flag != null && flag in 0..2 &&
+                tokens[5].toDoubleOrNull() != null && tokens[6].toDoubleOrNull() != null
+            ) {
+                encodingFlag = flag
+                startIdx = 4
+            } else {
+                startIdx = 3
+            }
+        } else if (tokens[0].isNotEmpty() && tokens[0].all { it == '*' }) {
+            startIdx = 1
+            while (startIdx < tokens.size && tokens[startIdx].toIntOrNull() != null && (tokens.size - startIdx) % 3 != 0) {
+                startIdx++
+            }
+        }
+
+        val items = mutableListOf<String>()
+        var idx = startIdx
+        while (idx + 2 < tokens.size) {
+            val rawName = tokens[idx]
+            val rawQty = tokens[idx + 1]
+            val rawPrice = tokens[idx + 2]
+            if (rawName.isNotEmpty() && !rawName.all { it == '*' } &&
+                rawQty.toDoubleOrNull() != null && rawPrice.toDoubleOrNull() != null
+            ) {
+                val decoded = if (encodingFlag == 2) {
+                    runCatching { String(Base64.getDecoder().decode(rawName), Charsets.UTF_8).trim() }
+                        .getOrDefault(rawName)
+                } else rawName
+                if (decoded.isNotEmpty()) {
+                    items += "$decoded x$rawQty"
+                }
+                idx += 3
+            } else {
+                idx++
+            }
+        }
+        return items.joinToString("、")
     }
 
     fun parseCSV(csvText: String): List<ParsedInvoice> {
