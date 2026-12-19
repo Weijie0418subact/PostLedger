@@ -176,11 +176,11 @@ gradle -p android assembleRelease
 
 | 版本 | 平台 | 說明 |
 | :--- | :--- | :--- |
-| **`v3.0.0` `[build10]` (Stable)** | **Android 版** | 新增 **設定 → 備份與還原**；升級紙本發票雙 QR Code 防誤判掃描與財政部左方 QR（UTF-8／Big5／Base64）／多編碼 CSV 解析；強化銀行推播解析精準度（無千分位餘額、`50嵐`/`85度C`、外幣過濾、跨年時間、標題優先防撞名、修正 `交易訊息` 與 `跨行轉出` 分類）；新增隱藏銀行／現金袋一鍵恢復顯示、錢包與自訂分類改名同步歷史明細、集中化發票與互轉手續費連動刪除、小數點精度完整保留、隱私模式遮罩強化、全站專業術語統一，並支援 **iOS 18.0 – iOS 27.0+**） |
-| **`v3.0.0` `[build10]` (Stable)** | **iOS 正式穩定版重大更新** | 新增 **設定 → 備份與還原**（**iCloud 雲端備份**＋每日自動快照＋**JSON 無損匯出／匯入**＋**Excel 相容 CSV 報表**）；升級紙本發票雙 QR Code 防誤判掃描與財政部左方 QR（UTF-8／Big5／Base64）／多編碼 CSV 解析；強化銀行推播解析精準度（無千分位餘額、`50嵐`/`85度C`、外幣過濾、跨年時間、標題優先防撞名、修正 `交易訊息` 與 `跨行轉出` 分類）；新增隱藏銀行／現金袋一鍵恢復顯示、錢包與自訂分類改名同步歷史明細、集中化發票與互轉手續費連動刪除、小數點精度完整保留、隱私模式遮罩強化、全站專業術語統一，並支援 **iOS 18.0 – iOS 27.0+**（見 [Releases](https://github.com/Weijie0418subact/PostLedger/releases/tag/v3.0.0)） |
-| **`v2.0.2-aos` (`AOS v2.0.2 [build9]`)** | Android 正式更新 | 同步訂閱費自動帶入、依時間預選餐別、「其他項目」自訂輸入、多現金袋、滑動觸覺回饋、開發靈感 Note 與 Room `v1 → v2` 無損遷移（見 [Releases](https://github.com/Weijie0418subact/PostLedger/releases/tag/v2.0.2-aos)） |
-| **`v2.0.2` `[build9]`** | iOS 小改版 | 卡片左右滑動微小震動回饋、圓角矩形 build 版本標籤、「其他項目」即時自訂輸入（見 [Releases](https://github.com/Weijie0418subact/PostLedger/releases/tag/v2.0.2)） |
-| **`v2.0.1(beta)[build 8]`** | iOS 測試版 | 訂閱費自動帶入、依時間預選早／午／晚餐、多現金袋、主頁銀行／現金左右滑動切換與開發者備忘錄（見 [Releases](https://github.com/Weijie0418subact/PostLedger/releases/tag/v2.0.1-beta)） |
-| **`v2.0.0` (`AOS 1.0.0`)** | 雙平台正式版 | 6 款替代 App 圖示切換、原生 Android 版登場與雙平台 GitHub Actions 自動編譯發布（見 [Releases](https://github.com/Weijie0418subact/PostLedger/releases/tag/v2.0.0)） |
+| **`v3.0.0` `[build10]` (Stable)** | **Android ** | 新增 **設定 → 備份與還原**；升級紙本發票雙 QR Code 防誤判掃描與財政部左方 QR（UTF-8／Big5／Base64）／多編碼 CSV 解析；強化銀行推播解析精準度（無千分位餘額、`50嵐`/`85度C`、外幣過濾、跨年時間、標題優先防撞名、修正 `交易訊息` 與 `跨行轉出` 分類）；新增隱藏銀行／現金袋一鍵恢復顯示、錢包與自訂分類改名同步歷史明細、集中化發票與互轉手續費連動刪除、小數點精度完整保留、隱私模式遮罩強化、全站專業術語統一） |
+| **`v3.0.0` `[build10]` (Stable)** | **iOS ** | 新增 **設定 → 備份與還原**（**iCloud 雲端備份**＋每日自動快照＋**JSON 無損匯出／匯入**＋**Excel 相容 CSV 報表**）；升級紙本發票雙 QR Code 防誤判掃描與財政部左方 QR（UTF-8／Big5／Base64）／多編碼 CSV 解析；強化銀行推播解析精準度（無千分位餘額、`50嵐`/`85度C`、外幣過濾、跨年時間、標題優先防撞名、修正 `交易訊息` 與 `跨行轉出` 分類）；新增隱藏銀行／現金袋一鍵恢復顯示、錢包與自訂分類改名同步歷史明細、集中化發票與互轉手續費連動刪除、小數點精度完整保留、隱私模式遮罩強化、全站專業術語統一，並支援 **iOS 18.0 – iOS 27.0+**（見 [Releases](https://github.com/Weijie0418subact/PostLedger/releases/tag/v3.0.0)） |
+| **`v2.0.2-aos` (`AOS v2.0.2 [build9]`)** | Android  | 同步訂閱費自動帶入、依時間預選餐別、「其他項目」自訂輸入、多現金袋、滑動觸覺回饋、開發靈感 Note 與 Room `v1 → v2` 無損遷移（見 [Releases](https://github.com/Weijie0418subact/PostLedger/releases/tag/v2.0.2-aos)） |
+| **`v2.0.2` `[build9]`** | iOS  | 卡片左右滑動微小震動回饋、圓角矩形 build 版本標籤、「其他項目」即時自訂輸入（見 [Releases](https://github.com/Weijie0418subact/PostLedger/releases/tag/v2.0.2)） |
+| **`v2.0.1(beta)[build 8]`** | iOS  | 訂閱費自動帶入、依時間預選早／午／晚餐、多現金袋、主頁銀行／現金左右滑動切換與開發者備忘錄（見 [Releases](https://github.com/Weijie0418subact/PostLedger/releases/tag/v2.0.1-beta)） |
+| **`v2.0.0` (`AOS 1.0.0`)** | 雙平台 | 6 款替代 App 圖示切換、原生 Android 版登場與雙平台 GitHub Actions 自動編譯發布（見 [Releases](https://github.com/Weijie0418subact/PostLedger/releases/tag/v2.0.0)） |
 | **`v1.3.0B-beta` <br> `v1.3.0a-beta`** | iOS | 電子票證 `票證類型-卡片名稱` 顯示、提款互轉僅手續費入明細、週明細、中信／永豐捷徑、3D 票證輪播與高鐵快速新增車票 |
 | **`ver1.0.1d`<br>  `ver1.0.1c`<br>`ver1.0.1b`<br>`ver1.0.0`** | iOS | 初版雙錢包、行動郵局捷徑、載具發票、交通四期季報、總資產看板、多銀行遷移與主題色盤 |
