@@ -80,7 +80,7 @@ jobs:
           path: PostLedger.ipa
 
   build-android:
-    name: Build Android APK (AOS 2.0.2)
+    name: Build Android APK (AOS 3.0.0)
     if: ${{ !(github.ref_name == 'v3.0.0' || github.ref_name == 'v2.0.2' || contains(github.ref_name, 'beta') || contains(github.ref_name, 'ios') || (github.event_name == 'workflow_dispatch' && inputs.ios_only == true)) }}
     runs-on: ubuntu-latest
     steps:
@@ -127,14 +127,14 @@ jobs:
       - name: Build signed Android Release APK
         run: |
           gradle -p android assembleRelease --stacktrace
-          cp android/app/build/outputs/apk/release/app-release.apk PostLedger-AOS-2.0.2.apk
-          ls -lh PostLedger-AOS-2.0.2.apk
+          cp android/app/build/outputs/apk/release/app-release.apk PostLedger-AOS-3.0.0.apk
+          ls -lh PostLedger-AOS-3.0.0.apk
 
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: PostLedger-Android-APK
-          path: PostLedger-AOS-2.0.2.apk
+          path: PostLedger-AOS-3.0.0.apk
 
   publish-release:
     name: Publish GitHub Release
@@ -177,7 +177,21 @@ jobs:
             fi
           fi
 
-          if [ "$TAG" = "v3.0.0" ]; then
+          if [ "$TAG" = "v3.0.0-aos" ]; then
+            RELEASE_TITLE="郵袋記帳 AOS v3.0.0 [build10] (Stable)"
+            cat > release_notes.md <<'NOTES'
+          ## 郵袋記帳 PostLedger Android `AOS v3.0.0 [build10]` (Stable)
+
+          本版本為 **Android (AOS) `v3.0.0 [build10]`** 打包發布（僅編譯與發布 Android `.apk`）。
+
+          ### 📦 下載檔案
+          | 平台 | 版本號 | 檔案名稱 | 系統需求 | 安裝方式 |
+          | :--- | :--- | :--- | :--- | :--- |
+          | **Android (AOS)** | `v3.0.0 [build10]` | `PostLedger-AOS-3.0.0.apk` | Android 8.0+ (API 26+) | 下載後直接覆蓋安裝 APK（允許安裝未知來源應用程式） |
+
+          > **Android 無損升級提醒**：若裝置已安裝舊版郵袋記帳（`AOS v2.0.2` / `AOS 1.0.0`），**請勿刪除舊 App**，維持相同 Package ID（`com.postledger.app`）直接覆蓋安裝即可保留所有帳目與設定。
+          NOTES
+          elif [ "$TAG" = "v3.0.0" ]; then
             RELEASE_TITLE="郵袋記帳 v3.0.0 [build10] (Stable)"
             cat > release_notes.md <<'NOTES'
           ## 郵袋記帳 PostLedger `v3.0.0 [build10]` (Stable 正式版)
