@@ -31,8 +31,9 @@ struct TransactionListView: View {
     @State private var selectedKind: TransactionKind? = nil
     @State private var onlyPendingReview = false
     @State private var searchText = ""
-    @State private var isSearchPresented = false
+    @FocusState private var isSearchFocused: Bool
     @State private var isHeaderCollapsed = false
+    @State private var collapsibleHeaderHeight: CGFloat = 148
     @State private var scrollPhase: ScrollPhase = .idle
     @State private var lastScrollAnchorY: CGFloat = 0
     @State private var latestScrollOffsetY: CGFloat = 0
@@ -44,6 +45,8 @@ struct TransactionListView: View {
     @State private var showMonthPicker = false
     @State private var showWeekPicker = false
     @State private var editingRecord: TransactionRecord?
+
+    private static let headerSpring = Animation.spring(response: 0.38, dampingFraction: 0.86)
 
     private var activeWallets: [WalletAccount] {
         let banks = wallets
@@ -268,7 +271,7 @@ struct TransactionListView: View {
                                 }
                             }
                             .listStyle(.insetGrouped)
-                            .contentMargins(.bottom, isHeaderCollapsed ? 124 : 16, for: .scrollContent)
+                            .contentMargins(.bottom, 128, for: .scrollContent)
                             .onScrollGeometryChange(for: LedgerScrollMetrics.self) { geometry in
                                 LedgerScrollMetrics(
                                     offsetY: geometry.contentOffset.y + geometry.contentInsets.top,
@@ -277,10 +280,17 @@ struct TransactionListView: View {
                             } action: { oldMetrics, newMetrics in
                                 handleScrollGeometryChange(old: oldMetrics, new: newMetrics)
                             }
-                            .onScrollPhaseChange { _, newPhase in
+                            .onScrollPhaseChange { oldPhase, newPhase in
                                 scrollPhase = newPhase
-                                if newPhase == .idle {
+                                if newPhase == .interacting && oldPhase != .interacting {
                                     lastScrollAnchorY = latestScrollOffsetY
+                                } else if newPhase == .idle {
+                                    lastScrollAnchorY = latestScrollOffsetY
+                                    if isHeaderCollapsed &&
+                                       latestScrollOffsetY <= 2 &&
+                                       Date.now.timeIntervalSince(lastHeaderToggleTime) >= 0.45 {
+                                        setHeaderCollapsed(false)
+                                    }
                                 }
                             }
                         }
@@ -292,33 +302,15 @@ struct TransactionListView: View {
                             .padding(.bottom, 16)
                             .transition(
                                 .asymmetric(
-                                    insertion: .scale(scale: 0.78).combined(with: .opacity).combined(with: .move(edge: .bottom)),
-                                    removal: .scale(scale: 0.82).combined(with: .opacity)
+                                    insertion: .scale(scale: 0.72).combined(with: .opacity).combined(with: .move(edge: .bottom)),
+                                    removal: .scale(scale: 0.78).combined(with: .opacity).combined(with: .move(edge: .bottom))
                                 )
                             )
                     }
                 }
-                .animation(.snappy(duration: 0.28), value: isHeaderCollapsed)
+                .animation(Self.headerSpring, value: isHeaderCollapsed)
             }
-            .navigationTitle("收支明細")
-            .searchable(
-                text: $searchText,
-                isPresented: $isSearchPresented,
-                placement: .navigationBarDrawer(displayMode: .always),
-                prompt: "搜尋分類、商家、錢包或備註"
-            )
-            .toolbar(isHeaderCollapsed ? .hidden : .visible, for: .navigationBar)
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        showAddSheet = true
-                    } label: {
-                        Image(systemName: "plus.circle.fill")
-                            .font(.title3)
-                            .foregroundStyle(themeManager.buttonColor)
-                    }
-                }
-            }
+            .toolbar(.hidden, for: .navigationBar)
             .sensoryFeedback(.selection, trigger: weekJumpHapticCount)
             .onChange(of: periodMode) { _, _ in
                 selectedWeekJumpDay = nil
@@ -334,8 +326,8 @@ struct TransactionListView: View {
                     expandHeaderIfNeeded()
                 }
             }
-            .onChange(of: isSearchPresented) { _, presented in
-                if presented {
+            .onChange(of: isSearchFocused) { _, focused in
+                if focused {
                     expandHeaderIfNeeded()
                 }
             }
@@ -362,13 +354,11 @@ struct TransactionListView: View {
     private var floatingQuickActions: some View {
         VStack(spacing: 12) {
             Button {
-                lastHeaderToggleTime = .now
-                withAnimation(.snappy(duration: 0.26)) {
-                    isHeaderCollapsed = false
-                }
+                weekJumpHapticCount += 1
+                setHeaderCollapsed(false)
                 Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(220))
-                    isSearchPresented = true
+                    try? await Task.sleep(for: .milliseconds(160))
+                    isSearchFocused = true
                 }
             } label: {
                 Image(systemName: "magnifyingglass")
@@ -401,75 +391,150 @@ struct TransactionListView: View {
         }
     }
 
-    private func expandHeaderIfNeeded() {
-        guard isHeaderCollapsed else { return }
+    private func setHeaderCollapsed(_ collapsed: Bool) {
+        guard isHeaderCollapsed != collapsed else { return }
         lastHeaderToggleTime = .now
-        withAnimation(.snappy(duration: 0.26)) {
-            isHeaderCollapsed = false
+        lastScrollAnchorY = latestScrollOffsetY
+        withAnimation(Self.headerSpring) {
+            isHeaderCollapsed = collapsed
         }
+    }
+
+    private func expandHeaderIfNeeded() {
+        setHeaderCollapsed(false)
     }
 
     private func handleScrollGeometryChange(old: LedgerScrollMetrics, new: LedgerScrollMetrics) {
         latestScrollOffsetY = new.offsetY
 
-        let hasActiveSearch = isSearchPresented || !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasActiveSearch = isSearchFocused || !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         if hasActiveSearch {
             expandHeaderIfNeeded()
             return
         }
 
-        let elapsed = Date.now.timeIntervalSince(lastHeaderToggleTime)
-        if new.offsetY <= 4 && isHeaderCollapsed && elapsed >= 0.35 {
-            lastHeaderToggleTime = .now
-            lastScrollAnchorY = new.offsetY
-            withAnimation(.snappy(duration: 0.28)) {
-                isHeaderCollapsed = false
-            }
+        // Only react while the user's finger is actively dragging so deceleration bounce
+        // and header-height transitions never cause oscillation ("跳針").
+        guard scrollPhase == .interacting else {
             return
         }
 
-        guard scrollPhase == .interacting || scrollPhase == .decelerating else {
-            return
-        }
-        guard elapsed >= 0.35 else {
+        let elapsed = Date.now.timeIntervalSince(lastHeaderToggleTime)
+        guard elapsed >= 0.45 else {
+            lastScrollAnchorY = new.offsetY
             return
         }
 
         let deltaFromAnchor = new.offsetY - lastScrollAnchorY
         if !isHeaderCollapsed {
-            if new.offsetY > 24 && deltaFromAnchor > 10 && new.maxScrollableY > 36 {
-                lastHeaderToggleTime = .now
-                lastScrollAnchorY = new.offsetY
-                withAnimation(.snappy(duration: 0.28)) {
-                    isHeaderCollapsed = true
-                }
+            // Require enough remaining scrollable height after collapsing so the List never bounces back to 0.
+            let minScrollableNeeded = max(collapsibleHeaderHeight, 130) + 28
+            if new.offsetY > 28 && deltaFromAnchor > 22 && new.maxScrollableY > minScrollableNeeded {
+                setHeaderCollapsed(true)
             } else if new.offsetY < lastScrollAnchorY {
                 lastScrollAnchorY = new.offsetY
             }
         } else {
-            if deltaFromAnchor < -36 {
-                lastHeaderToggleTime = .now
-                lastScrollAnchorY = new.offsetY
-                withAnimation(.snappy(duration: 0.28)) {
-                    isHeaderCollapsed = false
-                }
+            if deltaFromAnchor < -34 || (new.offsetY <= 2 && deltaFromAnchor < -4) {
+                setHeaderCollapsed(false)
             } else if new.offsetY > lastScrollAnchorY {
                 lastScrollAnchorY = new.offsetY
             }
         }
     }
 
-    private func periodAndFilterHeader(scrollProxy: ScrollViewProxy) -> some View {
-        VStack(spacing: isHeaderCollapsed ? 8 : 10) {
-            if !isHeaderCollapsed {
-                Picker("明細週期", selection: $periodMode) {
-                    ForEach(LedgerPeriodMode.allCases) { mode in
-                        Text(mode.rawValue).tag(mode)
+    private var collapsibleTopSection: some View {
+        VStack(spacing: 10) {
+            HStack(alignment: .center) {
+                Text("收支明細")
+                    .font(.largeTitle.bold())
+                Spacer()
+                Button {
+                    showAddSheet = true
+                } label: {
+                    Image(systemName: "plus.circle.fill")
+                        .font(.title2)
+                        .foregroundStyle(themeManager.buttonColor)
+                }
+                .accessibilityLabel("新增記帳")
+            }
+            .padding(.top, 2)
+
+            HStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.subheadline)
+                        .foregroundStyle(isSearchFocused ? themeManager.buttonColor : .secondary)
+
+                    TextField("搜尋分類、商家、錢包或備註", text: $searchText)
+                        .font(.subheadline)
+                        .focused($isSearchFocused)
+                        .submitLabel(.search)
+                        .autocorrectionDisabled()
+
+                    if !searchText.isEmpty {
+                        Button {
+                            searchText = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("清除搜尋")
                     }
                 }
-                .pickerStyle(.segmented)
-                .transition(.move(edge: .top).combined(with: .opacity))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(Color(.secondarySystemGroupedBackground))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(isSearchFocused ? themeManager.buttonColor.opacity(0.55) : .clear, lineWidth: 1.2)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                if isSearchFocused || !searchText.isEmpty {
+                    Button("取消") {
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                            searchText = ""
+                            isSearchFocused = false
+                        }
+                    }
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(themeManager.buttonColor)
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                }
             }
+            .animation(.spring(response: 0.32, dampingFraction: 0.86), value: isSearchFocused || !searchText.isEmpty)
+
+            Picker("明細週期", selection: $periodMode) {
+                ForEach(LedgerPeriodMode.allCases) { mode in
+                    Text(mode.rawValue).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+        }
+        .padding(.bottom, 10)
+    }
+
+    private func periodAndFilterHeader(scrollProxy: ScrollViewProxy) -> some View {
+        VStack(spacing: 0) {
+            collapsibleTopSection
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.size.height
+                } action: { newHeight in
+                    if newHeight > 40 {
+                        collapsibleHeaderHeight = newHeight
+                    }
+                }
+                .offset(y: isHeaderCollapsed ? -14 : 0)
+                .opacity(isHeaderCollapsed ? 0 : 1)
+                .frame(height: isHeaderCollapsed ? 0 : collapsibleHeaderHeight, alignment: .bottom)
+                .clipped()
+                .allowsHitTesting(!isHeaderCollapsed)
+
+            VStack(spacing: isHeaderCollapsed ? 8 : 10) {
 
             // Interactive Month or Week Switcher + Totals
             VStack(spacing: 10) {
@@ -688,6 +753,7 @@ struct TransactionListView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 10))
                 }
                 .buttonStyle(.plain)
+            }
             }
         }
         .padding(.horizontal)

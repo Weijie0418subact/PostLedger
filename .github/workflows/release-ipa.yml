@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release Tag 名稱（例如 v3.1.0、v3.0.1 或 v3.0.0-aos）'
+        description: 'Release Tag 名稱（例如 v3.1.1、v3.1.0 或 v3.0.0-aos）'
         required: true
-        default: 'v3.1.0'
+        default: 'v3.1.1'
       ios_only:
         description: '僅編譯並發布 iOS IPA（略過 Android APK）'
         type: boolean
@@ -81,7 +81,7 @@ jobs:
 
   build-android:
     name: Build Android APK (AOS 3.0.0)
-    if: ${{ !(github.ref_name == 'v3.1.0' || github.ref_name == 'v3.0.1' || github.ref_name == 'v3.0.0' || github.ref_name == 'v2.0.2' || contains(github.ref_name, 'beta') || contains(github.ref_name, 'ios') || (github.event_name == 'workflow_dispatch' && inputs.ios_only == true)) }}
+    if: ${{ !(github.ref_name == 'v3.1.1' || github.ref_name == 'v3.1.0' || github.ref_name == 'v3.0.1' || github.ref_name == 'v3.0.0' || github.ref_name == 'v2.0.2' || contains(github.ref_name, 'beta') || contains(github.ref_name, 'ios') || (github.event_name == 'workflow_dispatch' && inputs.ios_only == true)) }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -177,7 +177,29 @@ jobs:
             fi
           fi
 
-          if [ "$TAG" = "v3.1.0" ]; then
+          if [ "$TAG" = "v3.1.1" ]; then
+            RELEASE_TITLE="郵袋記帳 v3.1.1 [build13] (Stable)"
+            cat > release_notes.md <<'NOTES'
+          ## 郵袋記帳 PostLedger `v3.1.1 [build13]` (Stable 動畫與滑動體驗優化)
+
+          本版本針對 `v3.1.0` 推出之「收支明細」上滑自動隱藏頂部與右下角搜尋按鈕進行底層架構重構，徹底根除上滑跳針（震盪）問題，全面改為原生 **120fps 彈性過渡動畫**。
+
+          ### 📦 下載檔案
+          | 平台 | 版本號 | 檔案名稱 | 系統需求 | 安裝方式 |
+          | :--- | :--- | :--- | :--- | :--- |
+          | **iOS (Stable)** | `v3.1.1 [build13]` | `PostLedger.ipa` | iOS 18.0 – iOS 27.0+ | 透過 SideStore / AltStore / LiveContainer 側載覆蓋安裝（直接覆蓋無損升級） |
+
+          ### 🛠️ `v3.1.1` 動畫與滑動修正重點
+          1. **徹底修正上滑「跳針／來回震盪」問題**：
+             - 改以純 SwiftUI 實測高度收合容器取代 UIKit 導覽列硬切換，並確保僅在手指主動拖曳（`.interacting`）且剩餘可捲動高度充足時觸發收合，加上 0.45 秒防抖冷卻與固定底部留白，完全杜絕列表彈回引發的來回跳針。
+          2. **上滑隱藏／下滑展開全面加入流暢彈性過渡動畫**：
+             - `收支明細` 標題、搜尋列與 `月明細／週明細` 切換條以 `spring(response: 0.38, dampingFraction: 0.86)` 逐幀平滑滑入滑出，下滑不再突兀閃現。
+          3. **右下角「🔍 搜尋」浮動按鈕順滑過渡**：
+             - 整合為原生風格 SwiftUI 搜尋列（含焦點外框與滑入式「取消」按鈕），按下右下角 🔍 後以單一平滑動畫展開頂部並自動聚焦鍵盤，徹底消除先前兩段式跳動。
+
+          > **iOS 無損升級提醒**：若裝置已安裝舊版郵袋記帳（`v3.1.0` / `v3.0.x` / `v2.0.x`），**請勿刪除舊 App**，維持相同 Bundle ID（`com.postledger.app`）直接覆蓋安裝即可無損保留所有帳目與設定。
+          NOTES
+          elif [ "$TAG" = "v3.1.0" ]; then
             RELEASE_TITLE="郵袋記帳 v3.1.0 [build12] (Stable)"
             cat > release_notes.md <<'NOTES'
           ## 郵袋記帳 PostLedger `v3.1.0 [build12]` (Stable)
