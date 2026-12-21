@@ -8,6 +8,11 @@ private enum LedgerPeriodMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+private struct LedgerScrollMetrics: Equatable, Sendable {
+    let offsetY: CGFloat
+    let maxScrollableY: CGFloat
+}
+
 struct TransactionListView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(ThemeManager.self) private var themeManager
@@ -26,6 +31,15 @@ struct TransactionListView: View {
     @State private var selectedKind: TransactionKind? = nil
     @State private var onlyPendingReview = false
     @State private var searchText = ""
+    @State private var isSearchPresented = false
+    @State private var isHeaderCollapsed = false
+    @State private var scrollPhase: ScrollPhase = .idle
+    @State private var lastScrollAnchorY: CGFloat = 0
+    @State private var latestScrollOffsetY: CGFloat = 0
+    @State private var lastHeaderToggleTime: Date = .distantPast
+    @State private var selectedWeekJumpDay: Date? = nil
+    @State private var weekJumpNotice: String? = nil
+    @State private var weekJumpHapticCount: Int = 0
     @State private var showAddSheet = false
     @State private var showMonthPicker = false
     @State private var showWeekPicker = false
@@ -142,6 +156,7 @@ struct TransactionListView: View {
         let weekdayLabel: String
         let dayNumber: Int
         let expense: Double
+        let hasRecords: Bool
         let isToday: Bool
     }
 
@@ -152,8 +167,9 @@ struct TransactionListView: View {
 
         return (0..<7).map { offset in
             let dayDate = cal.date(byAdding: .day, value: offset, to: start) ?? start
-            let dayExpense = periodFilteredTransactions
-                .filter { $0.countsAsLedgerExpense && cal.isDate($0.date, inSameDayAs: dayDate) }
+            let dayRecords = periodFilteredTransactions.filter { cal.isDate($0.date, inSameDayAs: dayDate) }
+            let dayExpense = dayRecords
+                .filter(\.countsAsLedgerExpense)
                 .reduce(0.0) { $0 + abs($1.amount) }
             return DailyWeekBucket(
                 id: offset,
@@ -161,6 +177,7 @@ struct TransactionListView: View {
                 weekdayLabel: weekdayLabels[offset],
                 dayNumber: cal.component(.day, from: dayDate),
                 expense: dayExpense,
+                hasRecords: !dayRecords.isEmpty,
                 isToday: cal.isDateInToday(dayDate)
             )
         }
@@ -202,56 +219,95 @@ struct TransactionListView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                periodAndFilterHeader
+            ScrollViewReader { scrollProxy in
+                ZStack(alignment: .bottomTrailing) {
+                    VStack(spacing: 0) {
+                        periodAndFilterHeader(scrollProxy: scrollProxy)
 
-                if periodFilteredTransactions.isEmpty {
-                    ContentUnavailableView(
-                        activePeriodEmptyTitle,
-                        systemImage: "tray",
-                        description: Text("點擊右上角「＋」新增記帳，或切換\(periodMode == .month ? "月份" : "週次")／調整篩選條件。")
-                    )
-                } else {
-                    List {
-                        ForEach(groupedDays, id: \.day) { section in
-                            Section {
-                                ForEach(section.items) { record in
-                                    Button {
-                                        editingRecord = record
-                                    } label: {
-                                        TransactionRowView(record: record)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                        Button(role: .destructive) {
-                                            WalletBalanceService.deleteTransaction(record, in: modelContext)
-                                        } label: {
-                                            Label("刪除", systemImage: "trash")
-                                        }
-                                        .tint(.red)
-                                    }
-                                    .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                                        if record.needsReview {
+                        if periodFilteredTransactions.isEmpty {
+                            ContentUnavailableView(
+                                activePeriodEmptyTitle,
+                                systemImage: "tray",
+                                description: Text("點擊右上角「＋」新增記帳，或切換\(periodMode == .month ? "月份" : "週次")／調整篩選條件。")
+                            )
+                        } else {
+                            List {
+                                ForEach(groupedDays, id: \.day) { section in
+                                    Section {
+                                        ForEach(section.items) { record in
                                             Button {
-                                                record.needsReview = false
-                                                try? modelContext.save()
+                                                editingRecord = record
                                             } label: {
-                                                Label("確認無誤", systemImage: "checkmark.circle")
+                                                TransactionRowView(record: record)
                                             }
-                                            .tint(.green)
+                                            .buttonStyle(.plain)
+                                            .id(record.id)
+                                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                                Button(role: .destructive) {
+                                                    WalletBalanceService.deleteTransaction(record, in: modelContext)
+                                                } label: {
+                                                    Label("刪除", systemImage: "trash")
+                                                }
+                                                .tint(.red)
+                                            }
+                                            .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                                                if record.needsReview {
+                                                    Button {
+                                                        record.needsReview = false
+                                                        try? modelContext.save()
+                                                    } label: {
+                                                        Label("確認無誤", systemImage: "checkmark.circle")
+                                                    }
+                                                    .tint(.green)
+                                                }
+                                            }
                                         }
+                                    } header: {
+                                        daySectionHeader(date: section.day, items: section.items)
                                     }
                                 }
-                            } header: {
-                                daySectionHeader(date: section.day, items: section.items)
+                            }
+                            .listStyle(.insetGrouped)
+                            .contentMargins(.bottom, isHeaderCollapsed ? 124 : 16, for: .scrollContent)
+                            .onScrollGeometryChange(for: LedgerScrollMetrics.self) { geometry in
+                                LedgerScrollMetrics(
+                                    offsetY: geometry.contentOffset.y + geometry.contentInsets.top,
+                                    maxScrollableY: max(0, geometry.contentSize.height - geometry.containerSize.height)
+                                )
+                            } action: { oldMetrics, newMetrics in
+                                handleScrollGeometryChange(old: oldMetrics, new: newMetrics)
+                            }
+                            .onScrollPhaseChange { _, newPhase in
+                                scrollPhase = newPhase
+                                if newPhase == .idle {
+                                    lastScrollAnchorY = latestScrollOffsetY
+                                }
                             }
                         }
                     }
-                    .listStyle(.insetGrouped)
+
+                    if isHeaderCollapsed {
+                        floatingQuickActions
+                            .padding(.trailing, 18)
+                            .padding(.bottom, 16)
+                            .transition(
+                                .asymmetric(
+                                    insertion: .scale(scale: 0.78).combined(with: .opacity).combined(with: .move(edge: .bottom)),
+                                    removal: .scale(scale: 0.82).combined(with: .opacity)
+                                )
+                            )
+                    }
                 }
+                .animation(.snappy(duration: 0.28), value: isHeaderCollapsed)
             }
             .navigationTitle("收支明細")
-            .searchable(text: $searchText, prompt: "搜尋分類、商家、錢包或備註")
+            .searchable(
+                text: $searchText,
+                isPresented: $isSearchPresented,
+                placement: .navigationBarDrawer(displayMode: .always),
+                prompt: "搜尋分類、商家、錢包或備註"
+            )
+            .toolbar(isHeaderCollapsed ? .hidden : .visible, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Button {
@@ -261,6 +317,26 @@ struct TransactionListView: View {
                             .font(.title3)
                             .foregroundStyle(themeManager.buttonColor)
                     }
+                }
+            }
+            .sensoryFeedback(.selection, trigger: weekJumpHapticCount)
+            .onChange(of: periodMode) { _, _ in
+                selectedWeekJumpDay = nil
+                weekJumpNotice = nil
+                expandHeaderIfNeeded()
+            }
+            .onChange(of: selectedWeekAnchorDate) { _, _ in
+                selectedWeekJumpDay = nil
+                weekJumpNotice = nil
+            }
+            .onChange(of: periodFilteredTransactions.isEmpty) { _, isEmpty in
+                if isEmpty {
+                    expandHeaderIfNeeded()
+                }
+            }
+            .onChange(of: isSearchPresented) { _, presented in
+                if presented {
+                    expandHeaderIfNeeded()
                 }
             }
             .sheet(isPresented: $showAddSheet) {
@@ -283,14 +359,117 @@ struct TransactionListView: View {
         }
     }
 
-    private var periodAndFilterHeader: some View {
-        VStack(spacing: 10) {
-            Picker("明細週期", selection: $periodMode) {
-                ForEach(LedgerPeriodMode.allCases) { mode in
-                    Text(mode.rawValue).tag(mode)
+    private var floatingQuickActions: some View {
+        VStack(spacing: 12) {
+            Button {
+                lastHeaderToggleTime = .now
+                withAnimation(.snappy(duration: 0.26)) {
+                    isHeaderCollapsed = false
                 }
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(220))
+                    isSearchPresented = true
+                }
+            } label: {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 19, weight: .semibold))
+                    .foregroundStyle(themeManager.buttonColor)
+                    .frame(width: 48, height: 48)
+                    .background(.ultraThinMaterial, in: Circle())
+                    .overlay(
+                        Circle()
+                            .strokeBorder(themeManager.buttonColor.opacity(0.38), lineWidth: 1.2)
+                    )
+                    .shadow(color: .black.opacity(0.22), radius: 8, y: 4)
             }
-            .pickerStyle(.segmented)
+            .buttonStyle(.plain)
+            .accessibilityLabel("搜尋明細")
+
+            Button {
+                weekJumpHapticCount += 1
+                showAddSheet = true
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 22, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 52, height: 52)
+                    .background(themeManager.buttonColor.gradient, in: Circle())
+                    .shadow(color: themeManager.buttonColor.opacity(0.42), radius: 10, y: 4)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("新增記帳")
+        }
+    }
+
+    private func expandHeaderIfNeeded() {
+        guard isHeaderCollapsed else { return }
+        lastHeaderToggleTime = .now
+        withAnimation(.snappy(duration: 0.26)) {
+            isHeaderCollapsed = false
+        }
+    }
+
+    private func handleScrollGeometryChange(old: LedgerScrollMetrics, new: LedgerScrollMetrics) {
+        latestScrollOffsetY = new.offsetY
+
+        let hasActiveSearch = isSearchPresented || !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if hasActiveSearch {
+            expandHeaderIfNeeded()
+            return
+        }
+
+        let elapsed = Date.now.timeIntervalSince(lastHeaderToggleTime)
+        if new.offsetY <= 4 && isHeaderCollapsed && elapsed >= 0.35 {
+            lastHeaderToggleTime = .now
+            lastScrollAnchorY = new.offsetY
+            withAnimation(.snappy(duration: 0.28)) {
+                isHeaderCollapsed = false
+            }
+            return
+        }
+
+        guard scrollPhase == .interacting || scrollPhase == .decelerating else {
+            return
+        }
+        guard elapsed >= 0.35 else {
+            return
+        }
+
+        let deltaFromAnchor = new.offsetY - lastScrollAnchorY
+        if !isHeaderCollapsed {
+            if new.offsetY > 24 && deltaFromAnchor > 10 && new.maxScrollableY > 36 {
+                lastHeaderToggleTime = .now
+                lastScrollAnchorY = new.offsetY
+                withAnimation(.snappy(duration: 0.28)) {
+                    isHeaderCollapsed = true
+                }
+            } else if new.offsetY < lastScrollAnchorY {
+                lastScrollAnchorY = new.offsetY
+            }
+        } else {
+            if deltaFromAnchor < -36 {
+                lastHeaderToggleTime = .now
+                lastScrollAnchorY = new.offsetY
+                withAnimation(.snappy(duration: 0.28)) {
+                    isHeaderCollapsed = false
+                }
+            } else if new.offsetY > lastScrollAnchorY {
+                lastScrollAnchorY = new.offsetY
+            }
+        }
+    }
+
+    private func periodAndFilterHeader(scrollProxy: ScrollViewProxy) -> some View {
+        VStack(spacing: isHeaderCollapsed ? 8 : 10) {
+            if !isHeaderCollapsed {
+                Picker("明細週期", selection: $periodMode) {
+                    ForEach(LedgerPeriodMode.allCases) { mode in
+                        Text(mode.rawValue).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
 
             // Interactive Month or Week Switcher + Totals
             VStack(spacing: 10) {
@@ -404,10 +583,10 @@ struct TransactionListView: View {
                 }
 
                 if periodMode == .week && !isShowingAllDatesScope {
-                    weeklyDailyBreakdownStrip
+                    weeklyDailyBreakdownStrip(scrollProxy: scrollProxy)
                 }
             }
-            .padding(12)
+            .padding(isHeaderCollapsed ? 10 : 12)
             .background(Color(.secondarySystemGroupedBackground))
             .clipShape(RoundedRectangle(cornerRadius: 14))
 
@@ -512,46 +691,108 @@ struct TransactionListView: View {
             }
         }
         .padding(.horizontal)
-        .padding(.vertical, 10)
+        .padding(.top, isHeaderCollapsed ? 6 : 10)
+        .padding(.bottom, isHeaderCollapsed ? 8 : 10)
         .background(Color(.systemGroupedBackground))
     }
 
-    private var weeklyDailyBreakdownStrip: some View {
+    private func jumpToWeekDay(_ bucket: DailyWeekBucket, using scrollProxy: ScrollViewProxy) {
+        let cal = Calendar.current
+        weekJumpHapticCount += 1
+
+        guard let targetSection = groupedDays.first(where: { cal.isDate($0.day, inSameDayAs: bucket.date) }),
+              let firstItem = targetSection.items.first else {
+            selectedWeekJumpDay = nil
+            let notice = "週\(bucket.weekdayLabel)（\(bucket.dayNumber)日）尚無符合明細"
+            withAnimation(.snappy(duration: 0.2)) {
+                weekJumpNotice = notice
+            }
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1.6))
+                if weekJumpNotice == notice {
+                    withAnimation(.easeOut(duration: 0.2)) {
+                        weekJumpNotice = nil
+                    }
+                }
+            }
+            return
+        }
+
+        weekJumpNotice = nil
+        lastHeaderToggleTime = .now
+        withAnimation(.snappy(duration: 0.3)) {
+            selectedWeekJumpDay = targetSection.day
+            scrollProxy.scrollTo(firstItem.id, anchor: UnitPoint(x: 0.5, y: 0.14))
+        }
+    }
+
+    private func weeklyDailyBreakdownStrip(scrollProxy: ScrollViewProxy) -> some View {
         let buckets = weeklyDailyBuckets
         let maxExpense = max(buckets.map(\.expense).max() ?? 0, 1)
+        let cal = Calendar.current
 
-        return HStack(spacing: 4) {
-            ForEach(buckets) { bucket in
-                let ratio = bucket.expense > 0 ? max(0.14, bucket.expense / maxExpense) : 0.0
-                VStack(spacing: 3) {
-                    ZStack(alignment: .bottom) {
-                        Capsule()
-                            .fill(Color(.tertiarySystemFill))
-                            .frame(width: 8, height: 24)
-                        if bucket.expense > 0 {
-                            Capsule()
-                                .fill(bucket.isToday ? themeManager.primaryColor : themeManager.chartColor.opacity(0.78))
-                                .frame(width: 8, height: CGFloat(24.0 * ratio))
+        return VStack(spacing: 4) {
+            HStack(spacing: 4) {
+                ForEach(buckets) { bucket in
+                    let ratio = bucket.expense > 0 ? max(0.14, bucket.expense / maxExpense) : 0.0
+                    let isSelectedJumpDay = selectedWeekJumpDay.map { cal.isDate($0, inSameDayAs: bucket.date) } ?? false
+
+                    Button {
+                        jumpToWeekDay(bucket, using: scrollProxy)
+                    } label: {
+                        VStack(spacing: 3) {
+                            ZStack(alignment: .bottom) {
+                                Capsule()
+                                    .fill(Color(.tertiarySystemFill))
+                                    .frame(width: 8, height: 24)
+                                if bucket.expense > 0 {
+                                    Capsule()
+                                        .fill(
+                                            (isSelectedJumpDay || bucket.isToday)
+                                            ? themeManager.primaryColor
+                                            : themeManager.chartColor.opacity(0.78)
+                                        )
+                                        .frame(width: 8, height: CGFloat(24.0 * ratio))
+                                }
+                            }
+
+                            Text(bucket.weekdayLabel)
+                                .font(.caption2.weight((isSelectedJumpDay || bucket.isToday) ? .bold : .medium))
+                                .foregroundStyle((isSelectedJumpDay || bucket.isToday) ? themeManager.primaryColor : (bucket.hasRecords ? .primary : .secondary))
+
+                            Text(bucket.expense > 0 ? compactAmount(bucket.expense) : "—")
+                                .font(.system(size: 9, weight: isSelectedJumpDay ? .bold : .medium, design: .rounded).monospacedDigit())
+                                .foregroundStyle(bucket.expense > 0 ? .primary : .tertiary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
                         }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 4)
+                        .background(
+                            isSelectedJumpDay
+                            ? themeManager.primaryColor.opacity(0.16)
+                            : (bucket.isToday ? themeManager.primaryColor.opacity(0.08) : Color.clear)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8)
+                                .strokeBorder(isSelectedJumpDay ? themeManager.primaryColor.opacity(0.75) : .clear, lineWidth: 1.2)
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .contentShape(Rectangle())
                     }
-
-                    Text(bucket.weekdayLabel)
-                        .font(.caption2.weight(bucket.isToday ? .bold : .medium))
-                        .foregroundStyle(bucket.isToday ? themeManager.primaryColor : .secondary)
-
-                    Text(bucket.expense > 0 ? compactAmount(bucket.expense) : "—")
-                        .font(.system(size: 9, weight: .medium, design: .rounded).monospacedDigit())
-                        .foregroundStyle(bucket.expense > 0 ? .primary : .tertiary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("跳至週\(bucket.weekdayLabel)消費明細")
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 4)
-                .background(bucket.isToday ? themeManager.primaryColor.opacity(0.08) : Color.clear)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+            }
+            .padding(.top, 2)
+
+            if let weekJumpNotice {
+                Text(weekJumpNotice)
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .transition(.opacity)
             }
         }
-        .padding(.top, 2)
     }
 
     private func compactAmount(_ value: Double) -> String {
@@ -565,9 +806,12 @@ struct TransactionListView: View {
     private func daySectionHeader(date: Date, items: [TransactionRecord]) -> some View {
         let dayExpense = items.filter(\.countsAsLedgerExpense).reduce(0.0) { $0 + abs($1.amount) }
         let dayIncome = items.filter(\.countsAsLedgerIncome).reduce(0.0) { $0 + abs($1.amount) }
+        let isJumpHighlighted = selectedWeekJumpDay.map { Calendar.current.isDate($0, inSameDayAs: date) } ?? false
 
         return HStack {
             Text(date.formatted(.dateTime.year().month().day().weekday()))
+                .foregroundStyle(isJumpHighlighted ? themeManager.primaryColor : .secondary)
+                .fontWeight(isJumpHighlighted ? .bold : .regular)
             Spacer()
             if dayExpense > 0 {
                 Text("支 \(CurrencyFormatter.format(dayExpense))")

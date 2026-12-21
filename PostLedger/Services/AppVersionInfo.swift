@@ -2,12 +2,12 @@ import Foundation
 import SwiftUI
 
 enum AppVersionInfo {
-    static let displayVersion = "v3.0.1"
-    static let buildBadgeText = "build11"
-    static let versionString = "v3.0.1[build11]"
-    static let shortVersion = "3.0.1"
-    static let buildNumber = "11"
-    static let editionTitle = "iOS 3.0.1 Stable"
+    static let displayVersion = "v3.1.0"
+    static let buildBadgeText = "build12"
+    static let versionString = "v3.1.0[build12]"
+    static let shortVersion = "3.1.0"
+    static let buildNumber = "12"
+    static let editionTitle = "iOS 3.1.0 Stable"
 }
 
 /// Displays the semantic version paired with a rounded-rectangle build badge (e.g. `v2.0.2` `[build9]`).

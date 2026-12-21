@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release Tag 名稱（例如 v3.0.1、v3.0.0-aos 或 v3.0.0）'
+        description: 'Release Tag 名稱（例如 v3.1.0、v3.0.1 或 v3.0.0-aos）'
         required: true
-        default: 'v3.0.1'
+        default: 'v3.1.0'
       ios_only:
         description: '僅編譯並發布 iOS IPA（略過 Android APK）'
         type: boolean
@@ -81,7 +81,7 @@ jobs:
 
   build-android:
     name: Build Android APK (AOS 3.0.0)
-    if: ${{ !(github.ref_name == 'v3.0.1' || github.ref_name == 'v3.0.0' || github.ref_name == 'v2.0.2' || contains(github.ref_name, 'beta') || contains(github.ref_name, 'ios') || (github.event_name == 'workflow_dispatch' && inputs.ios_only == true)) }}
+    if: ${{ !(github.ref_name == 'v3.1.0' || github.ref_name == 'v3.0.1' || github.ref_name == 'v3.0.0' || github.ref_name == 'v2.0.2' || contains(github.ref_name, 'beta') || contains(github.ref_name, 'ios') || (github.event_name == 'workflow_dispatch' && inputs.ios_only == true)) }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -177,7 +177,32 @@ jobs:
             fi
           fi
 
-          if [ "$TAG" = "v3.0.1" ]; then
+          if [ "$TAG" = "v3.1.0" ]; then
+            RELEASE_TITLE="郵袋記帳 v3.1.0 [build12] (Stable)"
+            cat > release_notes.md <<'NOTES'
+          ## 郵袋記帳 PostLedger `v3.1.0 [build12]` (Stable)
+
+          本版本為 **iOS `v3.1.0 [build12]`** 功能體驗升級版，全面優化「收支明細」單手瀏覽與導覽體驗，新增 **上滑自動隱藏頂部區塊**、**右下角快捷浮動按鈕（搜尋／加一筆）**，以及 **週明細點擊星期快速跳轉當日消費** 功能。
+
+          ### 📦 下載檔案
+          | 平台 | 版本號 | 檔案名稱 | 系統需求 | 安裝方式 |
+          | :--- | :--- | :--- | :--- | :--- |
+          | **iOS (Stable)** | `v3.1.0 [build12]` | `PostLedger.ipa` | iOS 18.0 – iOS 27.0+ | 透過 SideStore / AltStore / LiveContainer 側載覆蓋安裝（直接覆蓋無損升級） |
+
+          ### ✨ `v3.1.0` 新增功能與體驗優化
+          1. **「收支明細」上滑自動隱藏頂部區塊**：
+             - 瀏覽明細向上滑動時，自動流暢收起頂部導覽列（`收支明細` 標題與右上角 `+`）、搜尋欄與 `月明細／週明細` 切換條，大幅擴充明細閱讀空間。
+             - **保留關鍵摘要**：收起時於「月明細」完整保留月份與 **本月總消費／本月總收入** 統計卡片，於「週明細」保留週次、總收支與 **七日長條圖**，同時保留錢包／類型／待確認篩選列。
+             - 下滑回頂端或向下拉動列表時自動平滑展開恢復。
+          2. **右下角快捷浮動按鈕（🔍 搜尋 ＋ ➕ 加一筆）**：
+             - 僅於上滑隱藏頂部區塊後才浮現於右下角（未隱藏時維持原頂部搜尋欄與右上角 `+` 按鈕）。
+             - 點擊 **🔍 搜尋** 會立即展開頂部並自動聚焦搜尋欄彈出鍵盤；點擊 **＋ 加一筆** 直接開啟新增記帳表單。
+          3. **「週明細」點擊禮拜幾快速跳轉當日消費**：
+             - 在週明細七日消費長條圖中，點擊 **一、二、三、四、五、六、日** 任一天，列表會搭配觸覺回饋與高亮標示，自動平滑捲動跳轉至該天的消費明細分組（若該日尚無紀錄則顯示輕量提示）。
+
+          > **iOS 無損升級提醒**：若裝置已安裝舊版郵袋記帳（`v3.0.1` / `v3.0.0` / `v2.0.x` / `v1.x`），**請勿刪除舊 App**，維持相同 Bundle ID（`com.postledger.app`）直接覆蓋安裝即可無損保留所有帳目與設定。
+          NOTES
+          elif [ "$TAG" = "v3.0.1" ]; then
             RELEASE_TITLE="郵袋記帳 v3.0.1 [build11] (Stable)"
             cat > release_notes.md <<'NOTES'
           ## 郵袋記帳 PostLedger `v3.0.1 [build11]` (Stable 修復更新)
