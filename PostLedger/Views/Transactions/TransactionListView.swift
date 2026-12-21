@@ -13,9 +13,40 @@ private struct LedgerScrollMetrics: Equatable, Sendable {
     let maxScrollableY: CGFloat
 }
 
+enum LedgerScrollPolicy {
+    static let toggleCooldown: TimeInterval = 0.45
+
+    static func shouldCollapse(
+        offsetY: CGFloat,
+        deltaFromAnchor: CGFloat,
+        maxScrollableY: CGFloat,
+        headerHeight: CGFloat
+    ) -> Bool {
+        offsetY > 28 &&
+            deltaFromAnchor > 22 &&
+            maxScrollableY > max(headerHeight, 130) + 28
+    }
+
+    static func shouldExpandWhileDragging(offsetY: CGFloat, deltaFromAnchor: CGFloat) -> Bool {
+        deltaFromAnchor < -34 || (offsetY <= 2 && deltaFromAnchor < -4)
+    }
+
+    static func shouldExpandWhenIdle(offsetY: CGFloat, elapsedSinceToggle: TimeInterval) -> Bool {
+        offsetY <= 2 && elapsedSinceToggle >= toggleCooldown
+    }
+}
+
+private final class LedgerScrollTracker {
+    var phase: ScrollPhase = .idle
+    var anchorY: CGFloat = 0
+    var latestOffsetY: CGFloat = 0
+    var lastHeaderToggleTime = Date.distantPast
+}
+
 struct TransactionListView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(ThemeManager.self) private var themeManager
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @Query(sort: \TransactionRecord.date, order: .reverse)
     private var transactions: [TransactionRecord]
@@ -34,10 +65,7 @@ struct TransactionListView: View {
     @FocusState private var isSearchFocused: Bool
     @State private var isHeaderCollapsed = false
     @State private var collapsibleHeaderHeight: CGFloat = 148
-    @State private var scrollPhase: ScrollPhase = .idle
-    @State private var lastScrollAnchorY: CGFloat = 0
-    @State private var latestScrollOffsetY: CGFloat = 0
-    @State private var lastHeaderToggleTime: Date = .distantPast
+    @State private var scrollTracker = LedgerScrollTracker()
     @State private var selectedWeekJumpDay: Date? = nil
     @State private var weekJumpNotice: String? = nil
     @State private var weekJumpHapticCount: Int = 0
@@ -228,11 +256,32 @@ struct TransactionListView: View {
                         periodAndFilterHeader(scrollProxy: scrollProxy)
 
                         if periodFilteredTransactions.isEmpty {
-                            ContentUnavailableView(
-                                activePeriodEmptyTitle,
-                                systemImage: "tray",
-                                description: Text("點擊右上角「＋」新增記帳，或切換\(periodMode == .month ? "月份" : "週次")／調整篩選條件。")
-                            )
+                            ContentUnavailableView {
+                                Label(activePeriodEmptyTitle, systemImage: "tray")
+                            } description: {
+                                Text("可新增一筆記帳，或調整搜尋與篩選條件。")
+                            } actions: {
+                                if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    Button("清除搜尋") {
+                                        searchText = ""
+                                        isSearchFocused = false
+                                    }
+                                }
+                                if selectedWalletAccountID != nil ||
+                                    selectedWalletTypeFallback != nil ||
+                                    selectedKind != nil ||
+                                    onlyPendingReview {
+                                    Button("清除篩選") {
+                                        selectedWalletAccountID = nil
+                                        selectedWalletTypeFallback = nil
+                                        selectedKind = nil
+                                        onlyPendingReview = false
+                                    }
+                                }
+                                Button("新增記帳") {
+                                    showAddSheet = true
+                                }
+                            }
                         } else {
                             List {
                                 ForEach(groupedDays, id: \.day) { section in
@@ -271,7 +320,7 @@ struct TransactionListView: View {
                                 }
                             }
                             .listStyle(.insetGrouped)
-                            .contentMargins(.bottom, 128, for: .scrollContent)
+                            .contentMargins(.bottom, isHeaderCollapsed ? 128 : 16, for: .scrollContent)
                             .onScrollGeometryChange(for: LedgerScrollMetrics.self) { geometry in
                                 LedgerScrollMetrics(
                                     offsetY: geometry.contentOffset.y + geometry.contentInsets.top,
@@ -281,14 +330,16 @@ struct TransactionListView: View {
                                 handleScrollGeometryChange(old: oldMetrics, new: newMetrics)
                             }
                             .onScrollPhaseChange { oldPhase, newPhase in
-                                scrollPhase = newPhase
+                                scrollTracker.phase = newPhase
                                 if newPhase == .interacting && oldPhase != .interacting {
-                                    lastScrollAnchorY = latestScrollOffsetY
+                                    scrollTracker.anchorY = scrollTracker.latestOffsetY
                                 } else if newPhase == .idle {
-                                    lastScrollAnchorY = latestScrollOffsetY
+                                    scrollTracker.anchorY = scrollTracker.latestOffsetY
                                     if isHeaderCollapsed &&
-                                       latestScrollOffsetY <= 2 &&
-                                       Date.now.timeIntervalSince(lastHeaderToggleTime) >= 0.45 {
+                                       LedgerScrollPolicy.shouldExpandWhenIdle(
+                                           offsetY: scrollTracker.latestOffsetY,
+                                           elapsedSinceToggle: Date.now.timeIntervalSince(scrollTracker.lastHeaderToggleTime)
+                                       ) {
                                         setHeaderCollapsed(false)
                                     }
                                 }
@@ -308,7 +359,7 @@ struct TransactionListView: View {
                             )
                     }
                 }
-                .animation(Self.headerSpring, value: isHeaderCollapsed)
+                .animation(reduceMotion ? nil : Self.headerSpring, value: isHeaderCollapsed)
             }
             .toolbar(.hidden, for: .navigationBar)
             .sensoryFeedback(.selection, trigger: weekJumpHapticCount)
@@ -393,9 +444,9 @@ struct TransactionListView: View {
 
     private func setHeaderCollapsed(_ collapsed: Bool) {
         guard isHeaderCollapsed != collapsed else { return }
-        lastHeaderToggleTime = .now
-        lastScrollAnchorY = latestScrollOffsetY
-        withAnimation(Self.headerSpring) {
+        scrollTracker.lastHeaderToggleTime = .now
+        scrollTracker.anchorY = scrollTracker.latestOffsetY
+        withAnimation(reduceMotion ? nil : Self.headerSpring) {
             isHeaderCollapsed = collapsed
         }
     }
@@ -405,7 +456,7 @@ struct TransactionListView: View {
     }
 
     private func handleScrollGeometryChange(old: LedgerScrollMetrics, new: LedgerScrollMetrics) {
-        latestScrollOffsetY = new.offsetY
+        scrollTracker.latestOffsetY = new.offsetY
 
         let hasActiveSearch = isSearchFocused || !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         if hasActiveSearch {
@@ -415,30 +466,36 @@ struct TransactionListView: View {
 
         // Only react while the user's finger is actively dragging so deceleration bounce
         // and header-height transitions never cause oscillation ("跳針").
-        guard scrollPhase == .interacting else {
+        guard scrollTracker.phase == .interacting else {
             return
         }
 
-        let elapsed = Date.now.timeIntervalSince(lastHeaderToggleTime)
-        guard elapsed >= 0.45 else {
-            lastScrollAnchorY = new.offsetY
+        let elapsed = Date.now.timeIntervalSince(scrollTracker.lastHeaderToggleTime)
+        guard elapsed >= LedgerScrollPolicy.toggleCooldown else {
+            scrollTracker.anchorY = new.offsetY
             return
         }
 
-        let deltaFromAnchor = new.offsetY - lastScrollAnchorY
+        let deltaFromAnchor = new.offsetY - scrollTracker.anchorY
         if !isHeaderCollapsed {
-            // Require enough remaining scrollable height after collapsing so the List never bounces back to 0.
-            let minScrollableNeeded = max(collapsibleHeaderHeight, 130) + 28
-            if new.offsetY > 28 && deltaFromAnchor > 22 && new.maxScrollableY > minScrollableNeeded {
+            if LedgerScrollPolicy.shouldCollapse(
+                offsetY: new.offsetY,
+                deltaFromAnchor: deltaFromAnchor,
+                maxScrollableY: new.maxScrollableY,
+                headerHeight: collapsibleHeaderHeight
+            ) {
                 setHeaderCollapsed(true)
-            } else if new.offsetY < lastScrollAnchorY {
-                lastScrollAnchorY = new.offsetY
+            } else if new.offsetY < scrollTracker.anchorY {
+                scrollTracker.anchorY = new.offsetY
             }
         } else {
-            if deltaFromAnchor < -34 || (new.offsetY <= 2 && deltaFromAnchor < -4) {
+            if LedgerScrollPolicy.shouldExpandWhileDragging(
+                offsetY: new.offsetY,
+                deltaFromAnchor: deltaFromAnchor
+            ) {
                 setHeaderCollapsed(false)
-            } else if new.offsetY > lastScrollAnchorY {
-                lastScrollAnchorY = new.offsetY
+            } else if new.offsetY > scrollTracker.anchorY {
+                scrollTracker.anchorY = new.offsetY
             }
         }
     }
@@ -495,7 +552,7 @@ struct TransactionListView: View {
 
                 if isSearchFocused || !searchText.isEmpty {
                     Button("取消") {
-                        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.86)) {
                             searchText = ""
                             isSearchFocused = false
                         }
@@ -505,7 +562,10 @@ struct TransactionListView: View {
                     .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
             }
-            .animation(.spring(response: 0.32, dampingFraction: 0.86), value: isSearchFocused || !searchText.isEmpty)
+            .animation(
+                reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.86),
+                value: isSearchFocused || !searchText.isEmpty
+            )
 
             Picker("明細週期", selection: $periodMode) {
                 ForEach(LedgerPeriodMode.allCases) { mode in
@@ -532,6 +592,7 @@ struct TransactionListView: View {
                 .opacity(isHeaderCollapsed ? 0 : 1)
                 .frame(height: isHeaderCollapsed ? 0 : collapsibleHeaderHeight, alignment: .bottom)
                 .clipped()
+                .accessibilityHidden(isHeaderCollapsed)
                 .allowsHitTesting(!isHeaderCollapsed)
 
             VStack(spacing: isHeaderCollapsed ? 8 : 10) {
@@ -728,7 +789,7 @@ struct TransactionListView: View {
                 .padding(.horizontal, 4)
             } else if outOfPeriodPendingCount > 0 {
                 Button {
-                    withAnimation(.snappy(duration: 0.2)) {
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
                         onlyPendingReview = true
                     }
                 } label: {
@@ -770,13 +831,13 @@ struct TransactionListView: View {
               let firstItem = targetSection.items.first else {
             selectedWeekJumpDay = nil
             let notice = "週\(bucket.weekdayLabel)（\(bucket.dayNumber)日）尚無符合明細"
-            withAnimation(.snappy(duration: 0.2)) {
+            withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
                 weekJumpNotice = notice
             }
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(1.6))
                 if weekJumpNotice == notice {
-                    withAnimation(.easeOut(duration: 0.2)) {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
                         weekJumpNotice = nil
                     }
                 }
@@ -785,8 +846,8 @@ struct TransactionListView: View {
         }
 
         weekJumpNotice = nil
-        lastHeaderToggleTime = .now
-        withAnimation(.snappy(duration: 0.3)) {
+        scrollTracker.lastHeaderToggleTime = .now
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.3)) {
             selectedWeekJumpDay = targetSection.day
             scrollProxy.scrollTo(firstItem.id, anchor: UnitPoint(x: 0.5, y: 0.14))
         }

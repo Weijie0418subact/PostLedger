@@ -45,6 +45,7 @@
 		CE096F29FA9B764F016AF417 /* EInvoiceParserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD15CDFF97AB386B636D040A /* EInvoiceParserTests.swift */; };
 		0CCABEED9F0C435C1BCF4BF0 /* PostNotificationParserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 533201B5FC74CA630BB143C0 /* PostNotificationParserTests.swift */; };
 		248CD3A1DCAD096C29734FBC /* WalletBalanceAndQuarterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16D7EC9CD9D97166833A7A73 /* WalletBalanceAndQuarterTests.swift */; };
+		5A864BBF9A2C44B6B6D1A317 /* LedgerScrollPolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4F21CB5D7E542AFBC59D208 /* LedgerScrollPolicyTests.swift */; };
 		B0E89C73ED33C52AE26B4AC1 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = D6EFF91F8D3018ABE76AE0E3 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
@@ -97,6 +98,7 @@
 		AD15CDFF97AB386B636D040A /* EInvoiceParserTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "EInvoiceParserTests.swift"; sourceTree = "<group>"; };
 		533201B5FC74CA630BB143C0 /* PostNotificationParserTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PostNotificationParserTests.swift"; sourceTree = "<group>"; };
 		16D7EC9CD9D97166833A7A73 /* WalletBalanceAndQuarterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WalletBalanceAndQuarterTests.swift"; sourceTree = "<group>"; };
+		A4F21CB5D7E542AFBC59D208 /* LedgerScrollPolicyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LedgerScrollPolicyTests.swift"; sourceTree = "<group>"; };
 		7912CC5CFFF711E0DA6643C7 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Info.plist"; sourceTree = "<group>"; };
 		D6EFF91F8D3018ABE76AE0E3 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = "Assets.xcassets"; sourceTree = "<group>"; };
 		74A93A966DF1D7425F80C057 /* PostLedger.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PostLedger.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -251,6 +253,7 @@
 				AD15CDFF97AB386B636D040A /* EInvoiceParserTests.swift */,
 				533201B5FC74CA630BB143C0 /* PostNotificationParserTests.swift */,
 				16D7EC9CD9D97166833A7A73 /* WalletBalanceAndQuarterTests.swift */,
+				A4F21CB5D7E542AFBC59D208 /* LedgerScrollPolicyTests.swift */,
 			);
 			path = "PostLedgerTests";
 			sourceTree = "<group>";
@@ -418,6 +421,7 @@
 				CE096F29FA9B764F016AF417 /* EInvoiceParserTests.swift in Sources */,
 				0CCABEED9F0C435C1BCF4BF0 /* PostNotificationParserTests.swift in Sources */,
 				248CD3A1DCAD096C29734FBC /* WalletBalanceAndQuarterTests.swift in Sources */,
+				5A864BBF9A2C44B6B6D1A317 /* LedgerScrollPolicyTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -446,7 +450,7 @@
 				GCC_OPTIMIZATION_LEVEL = 0;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				MARKETING_VERSION = 3.1.1;
-				CURRENT_PROJECT_VERSION = 13;
+				CURRENT_PROJECT_VERSION = 14;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				ONLY_ACTIVE_ARCH = YES;
 				SDKROOT = iphoneos;
@@ -469,7 +473,7 @@
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				MARKETING_VERSION = 3.1.1;
-				CURRENT_PROJECT_VERSION = 13;
+				CURRENT_PROJECT_VERSION = 14;
 				SDKROOT = iphoneos;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_VERSION = 6.0;

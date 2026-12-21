@@ -4,13 +4,13 @@
 
 # 郵袋記帳 PostLedger
 
-**專為台灣日常收支打造的專業級 iOS ＋ Android 雙平台原生記帳應用程式**
+**為台灣日常收支管理打造的 iOS 與 Android 原生記帳應用程式**
 
-*iCloud 雲端備份與 JSON／CSV 無損匯出匯入 · 多銀行帳戶與多現金袋觸覺滑動輪播 · 郵局／中信／永豐推播與訂閱費自動帶入 · 依時段智慧預選餐別與自訂分類 · 電子票證 3D 層疊輪播 · 雙 QR 防誤判載具發票中心 · 交通四期季報與高鐵快選 · 6 款精工替代 App 圖示*
+*iCloud 備份與 JSON／CSV 資料匯出匯入 · 多銀行帳戶與多現金袋 · 郵局／中信／永豐推播與訂閱費自動帶入 · 依時段預選餐別與自訂分類 · 電子票證輪播 · 載具發票 QR 掃描 · 交通統計與高鐵快選 · 6 款替代 App 圖示*
 
 <p>
-  <img src="https://img.shields.io/badge/iOS_Stable-v3.1.1_%5Bbuild13%5D-157F63?style=flat-square&logo=apple&logoColor=white" alt="iOS v3.1.1 [build13] Stable" />
-  <img src="https://img.shields.io/badge/iOS_Support-18.0%2B_%EF%BD%9E_27.0%2B_%7C_Swift_6_%2B_SwiftData-0A84FF?style=flat-square" alt="iOS 18.0+ ~ 27.0+" />
+  <img src="https://img.shields.io/badge/iOS_Stable-v3.1.1(a)_%5Bbuild14%5D-157F63?style=flat-square&logo=apple&logoColor=white" alt="iOS v3.1.1(a) [build14] Stable" />
+  <img src="https://img.shields.io/badge/iOS_Minimum-18.0_%7C_Swift_6_%2B_SwiftData-0A84FF?style=flat-square" alt="Minimum iOS 18.0" />
   <img src="https://img.shields.io/badge/Android-v3.0.0_%5Bbuild10%5D_%7C_Compose_%2B_Room-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android v3.0.0 [build10]" />
   <img src="https://img.shields.io/badge/Banks-郵局_·_中信_·_永豐-F97316?style=flat-square" alt="Post, CTBC, SinoPac" />
 </p>
@@ -27,12 +27,12 @@
 
 | 平台 | 最新版本 | 定位 | 安裝檔 | 系統需求 | 安裝與升級方式 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **iOS** | **`v3.1.1` `[build13]` (Stable)** | 最新 iOS 正式穩定版 | [`PostLedger.ipa`](https://github.com/Weijie0418subact/PostLedger/releases/download/v3.1.1/PostLedger.ipa) | iOS 18.0 – iOS 27.0+ | 透過 SideStore / AltStore / LiveContainer 側載覆蓋安裝 |
+| **iOS** | **`v3.1.1(a)` `[build14]` (Stable)** | 最新 iOS 穩定維護版 | [`PostLedger.ipa`](https://github.com/Weijie0418subact/PostLedger/releases/download/v3.1.1a/PostLedger.ipa) | iOS 18.0 或以上 | 透過 SideStore / AltStore / LiveContainer 側載覆蓋安裝 |
 | **Android (AOS)** | **`v3.0.0` `[build10]` (Stable)** | 最新 Android 正式版 | [`PostLedger-AOS-3.0.0.apk`](https://github.com/Weijie0418subact/PostLedger/releases/download/v3.0.0-aos/PostLedger-AOS-3.0.0.apk) | Android 8.0+ (API 26+) | 直接下載 APK 覆蓋安裝（允許安裝未知來源應用程式） |
 
-> **無損升級與資料保護提醒**：
-> - **直接覆蓋升級**：若裝置已安裝舊版郵袋記帳（`v1.x`、`v2.0.x`），**請勿先刪除舊 App**，維持相同 Bundle ID（`com.postledger.app`）直接覆蓋安裝即可 100% 保留所有帳目並自動完成架構升級。
-> - **跨裝置換機備份（iOS `v3.0.0+`）**：前往 **設定 → 備份與還原**，可連結 **iCloud 雲碟資料夾** 開啟每日自動備份，或匯出 `.json` 全資料備份檔傳送至新裝置一鍵無損還原。
+> **升級與資料保護提醒**：
+> - **直接覆蓋升級**：若裝置已安裝舊版郵袋記帳，維持相同 Bundle ID（`com.postledger.app`）通常可保留 App 沙盒資料並完成版本遷移。升級前仍建議先建立備份；側載工具、簽章與系統狀態可能影響安裝結果。
+> - **跨裝置換機備份（iOS `v3.0.0+`）**：前往 **設定 → 備份與還原**，可連結 **iCloud 雲碟資料夾** 開啟每日自動備份，或匯出 `.json` 備份檔並在新裝置匯入。還原前請確認備份檔可用，並保留原始備份。
 
 ---
 
@@ -40,15 +40,15 @@
 
 | 模組 | 功能說明 |
 | :--- | :--- |
-| ☁️ **iCloud 雲端備份與資料匯出／匯入** *(iOS 3.0 新功能)* | 內建雙分頁 **「備份與還原」** 中心：<br>・**iCloud 備份**：支援連結「iCloud 雲碟」備份資料夾（相容官方簽章與 SideStore／AltStore／LiveContainer 側載環境），提供**立即備份**、**每日自動備份**（自動保留近 15 份自動快照）與雲端快照預覽還原。<br>・**資料匯出／匯入**：支援 **JSON 全資料無損封裝匯出**（涵蓋錢包、收支、發票、電子票證自訂圖片、訂閱規則與主題設定）與 **Excel／Numbers 相容 UTF-8 BOM `.csv` 收支報表匯出**；匯入前提供完整筆數預覽，可選 **「智慧合併匯入」** 或 **「完整覆蓋還原」**。 |
-| 💼 **總資產看板、多銀行／多現金袋與隱藏復原** | 頂部即時彙總 **銀行合計 ＋ 現金餘額 ＋ 電子票證合計**；支援 **多銀行帳戶** 與 **多現金袋**（如鈔票袋／零錢袋／備用金），主頁卡片支援水平滑動切換與細膩觸覺回饋（`.sensoryFeedback`）。帳戶可隨時設為「從總覽隱藏（保留歷史帳目）」或一鍵恢復顯示；開啟「眼睛」隱私模式時同步遮罩卡片餘額、待確認通知原文與餘額校正明細。 |
+| ☁️ **iCloud 備份與資料匯出／匯入** *(iOS 3.0 新功能)* | 內建雙分頁 **「備份與還原」** 中心：<br>・**iCloud 備份**：可連結 iCloud 雲碟資料夾，提供**立即備份**、**每日自動備份**（自動快照保留近 15 份）與快照預覽還原。可用性取決於裝置 iCloud Drive 與側載環境設定。<br>・**資料匯出／匯入**：支援 JSON 備份（錢包、收支、發票、電子票證圖片、訂閱規則與主題設定）及 UTF-8 BOM `.csv` 收支報表；匯入前可預覽資料筆數，再選擇「智慧合併匯入」或「完整覆蓋還原」。 |
+| 💼 **總資產看板、多銀行／多現金袋與隱藏復原** | 看板彙總 **銀行、現金與電子票證餘額**；支援 **多銀行帳戶** 與 **多現金袋**，帳戶可從總覽隱藏並恢復顯示。隱私模式可遮罩卡片餘額、待確認通知原文與餘額校正明細。 |
 | ⚡ **三家銀行推播智慧收錄與訂閱費自動帶入** | 全面支援 **中華郵政（行動郵局）**、**中國信託（Home Bank／中信卡）**、**永豐銀行（行動銀行／DAWHO）**：<br>・精準過濾有無千分位之帳戶餘額、`手續費0元` 與純外幣通知，正確辨識數字開頭商家（如 `50嵐`、`85度C`）與跨年時間（`12/31 → 01/01`），並優先依據通知標題分流銀行避免商家撞名。<br>・搭配 **設定 → 訂閱費自動帶入**（每月 1–31 日，月底自動對齊大小月／閏年），偵測同日同金額扣款即自動標註「`[訂閱內容] 訂閱費`」並提醒確認。 |
 | 🍱 **依時段預選餐別與收支分類完整管理** | 新增支出時自動依當下時段預選 **早餐費（04:00–10:59）**、**午餐費（11:00–15:59）** 或 **晚餐費（16:00–03:59）**；選取 **「其他項目」** 時即時展開自訂名稱輸入欄（留空按完成則維持「其他項目」）。自訂收支分類支援防重複命名檢查與事後編輯（改名與換圖示自動同步歷史帳目）。 |
 | 🔄 **提款／錢包互轉與集中化關聯完整性** | 提款或跨錢包轉帳時，**互轉本金僅調整雙方餘額而不虛增月／週收支**，僅選填之跨行手續費計入支出明細；刪除互轉紀錄時自動連動清除手續費，刪除任何發票關聯記帳時自動將載具發票退回「待確認」，修改錢包名稱時自動同步所有歷史明細標籤。 |
 | 📅 **收支明細（月明細／週明細）與餘額校正** | 一鍵切換 **月明細** 與 **週明細（週一至週日＋七日消費迷你長條圖）**，支援已啟用與已隱藏錢包篩選、類型篩選與全文檢索；各錢包獨立提供 **「餘額校正」** 盤點差額並完整保留小數點精度。 |
 | 🚇 **電子票證 3D 層疊輪播** | Apple Pay 風格 3D 滑動輪播，以 **`票證類型-卡片名稱`**（如 `悠遊卡-TPASS`）即時呈現餘額；內建 3 款精選無字卡面並支援從相簿匯入自訂圖片（隨備份檔完整封裝保存）。 |
 | 🚄 **交通四期季報與高鐵車票快選** | 依台灣學期與假期劃分 **假1（1–2月）、上（3–6月）、假2（7–8月）、下（9–12月）** 與 1–12 月圖表；內建「快速新增車票」（4 組高鐵快選、自由座可調差額、學生／早鳥折數計算，以及「加入統計支出收入」父母代付開關）。 |
-| 🧾 **載具發票中心（雙 QR 智慧防誤判）** | 內建原生 **Code 39 財政部手機條碼**；相機掃描自動過濾右側 `**` 續頁碼並即時提示對準左側主 QR Code，完整解析財政部左方 QR 規格（UTF-8／Big5／Base64 品項）與多編碼（UTF-8／Big5／財政部 `M\|D`）CSV 匯入。 |
+| 🧾 **載具發票中心（雙 QR 掃描）** | 內建 **Code 39 財政部手機條碼**；掃描時辨識右側 `**` 續頁碼與左側主 QR Code，並支援財政部 QR 內容（UTF-8／Big5／Base64 品項）及多編碼 CSV 匯入。 |
 | 🎨 **6 款替代 App 圖示與全元件主題色盤** | 內建 6 款 3D 立體錢包替代圖示、8 款預設主題色與按鈕／箭頭／銀行卡／現金卡／圖表獨立配色，搭配動態時間每日記帳提醒與開發靈感 Note。 |
 
 ---
@@ -106,7 +106,7 @@ flowchart LR
     C --> K["總資產看板 · 月/週明細 · 分類統計"]
     F --> K
     L["電子票證 3D 輪播"] --> K
-    K <-->|"每日自動快照 / 無損還原"| M["iCloud 雲碟備份 & JSON / CSV 匯出匯入"]
+    K <-->|"每日自動快照 / 資料還原"| M["iCloud 雲碟備份 & JSON / CSV 匯出匯入"]
 ```
 
 ---
@@ -117,7 +117,7 @@ flowchart LR
 PostLedger/
 ├── .github/workflows/release-ipa.yml         # CI/CD：Xcode 27 (XCTest + iOS IPA) & Ubuntu Gradle (JUnit + Android APK)
 ├── docs/                                     # 圖示畫廊與歷史版本紀錄
-├── PostLedger/                               # 📱 iOS 原生 App（Swift 6.0 / SwiftUI / SwiftData · 支援 iOS 18.0 ~ 27.0+）
+├── PostLedger/                               # 📱 iOS 原生 App（Swift 6.0 / SwiftUI / SwiftData · 最低需求 iOS 18.0）
 │   ├── App/                                  # AppContainer（資料庫容錯封存＋無損遷移）、PostLedgerApp（URL Scheme＋自動備份）
 │   ├── Intents/                              # 郵局／中信／永豐推播匯入與快速記帳 App Intents
 │   ├── Models/                               # WalletAccount、TransactionRecord、TransitCard、InvoiceRecord、CategoryItem、SubscriptionRule、Enums
@@ -146,7 +146,7 @@ PostLedger/
 
 ---
 
-## 🛠️ 雙平台建置、測試與無損更新
+## 🛠️ 雙平台建置、測試與升級注意事項
 
 ### iOS（macOS + Xcode 27 / Swift 6.0）
 ```bash
@@ -176,11 +176,12 @@ gradle -p android assembleRelease
 
 | 版本 | 平台 | 說明 |
 | :--- | :--- | :--- |
-| **`v3.1.1` `[build13]` (Stable)** | iOS | 重構「收支明細」頂部收合架構為純 SwiftUI 彈性過渡動畫，徹底修正上滑跳針震盪，並全面優化下滑展開與右下角搜尋按鈕點擊的流暢過渡（見 [Releases](https://github.com/Weijie0418subact/PostLedger/releases/tag/v3.1.1)） |
+| **`v3.1.1(a)` `[build14]` (Stable 維護更新)** | iOS | 改善明細捲動效能、依狀態調整列表留白、支援減少動態效果、強化 VoiceOver 與空白搜尋／篩選結果操作；CI 執行 iOS 模擬器測試（見 [Releases](https://github.com/Weijie0418subact/PostLedger/releases/tag/v3.1.1a)） |
+| **`v3.1.1` `[build13]` (Stable)** | iOS | 調整「收支明細」頂部收合與展開動畫，改善上滑／下滑時的視覺穩定性（見 [Releases](https://github.com/Weijie0418subact/PostLedger/releases/tag/v3.1.1)） |
 | **`v3.1.0` `[build12]` (Stable)** | iOS | 「收支明細」新增上滑自動隱藏頂部導覽列／搜尋欄／月週切換條（保留統計卡片與篩選列）、收起後右下角浮現快捷「搜尋」與「加一筆」圓形按鈕，以及「週明細」點擊一～日長條圖平滑跳轉當日消費明細（見 [Releases](https://github.com/Weijie0418subact/PostLedger/releases/tag/v3.1.0)） |
-| **`v3.0.1` `[build11]` (Stable)** | iOS | 徹底修復捷徑自動偵測銀行推播於主頁確認後在明細中找不到的問題：完整支援 3 碼／4 碼補零民國年（`115/...`、`0115/...`）與西元曆法鎖定、防範無效捷徑時間戳與促銷到期日誤抓、內建升級自動修復既有異常日期紀錄；「收支明細」待確認篩選與全文搜尋改為跨月份顯示，主頁待確認橫幅同步顯示交易日期時間（見 [Releases](https://github.com/Weijie0418subact/PostLedger/releases/tag/v3.0.1)） |
+| **`v3.0.1` `[build11]` (Stable)** | iOS | 修正捷徑匯入銀行推播後，部分日期資料未出現在對應明細的問題；支援 3 碼／4 碼補零民國年（`115/...`、`0115/...`）與西元曆法鎖定，並處理無效捷徑時間戳及未來促銷日期；待確認篩選與全文搜尋支援跨月份查詢（見 [Releases](https://github.com/Weijie0418subact/PostLedger/releases/tag/v3.0.1)） |
 | **`v3.0.0` `[build10]` (Stable)** | Android  | 新增 **設定 → 備份與還原**；升級紙本發票雙 QR Code 防誤判掃描與財政部左方 QR（UTF-8／Big5／Base64）／多編碼 CSV 解析；強化銀行推播解析精準度（無千分位餘額、`50嵐`/`85度C`、外幣過濾、跨年時間、標題優先防撞名、修正 `交易訊息` 與 `跨行轉出` 分類）；新增隱藏銀行／現金袋一鍵恢復顯示、錢包與自訂分類改名同步歷史明細、集中化發票與互轉手續費連動刪除、小數點精度完整保留、隱私模式遮罩強化、全站專業術語統一） |
-| **`v3.0.0` `[build10]` (Stable)** | iOS | 新增 **設定 → 備份與還原**（**iCloud 雲端備份**＋每日自動快照＋**JSON 無損匯出／匯入**＋**Excel 相容 CSV 報表**）；升級紙本發票雙 QR Code 防誤判掃描與財政部左方 QR（UTF-8／Big5／Base64）／多編碼 CSV 解析；強化銀行推播解析精準度（無千分位餘額、`50嵐`/`85度C`、外幣過濾、跨年時間、標題優先防撞名、修正 `交易訊息` 與 `跨行轉出` 分類）；新增隱藏銀行／現金袋一鍵恢復顯示、錢包與自訂分類改名同步歷史明細、集中化發票與互轉手續費連動刪除、小數點精度完整保留、隱私模式遮罩強化、全站專業術語統一，並支援 **iOS 18.0 – iOS 27.0+**（見 [Releases](https://github.com/Weijie0418subact/PostLedger/releases/tag/v3.0.0)） |
+| **`v3.0.0` `[build10]` (Stable)** | iOS | 新增 **設定 → 備份與還原**（**iCloud 備份**、每日自動快照、JSON 匯出／匯入與 CSV 報表）；加入紙本發票 QR 掃描與多編碼 CSV 解析；改善銀行推播解析；新增隱藏銀行／現金袋恢復顯示、歷史明細名稱同步、互轉關聯刪除與隱私模式遮罩（見 [Releases](https://github.com/Weijie0418subact/PostLedger/releases/tag/v3.0.0)） |
 | **`v2.0.2-aos` (`AOS v2.0.2 [build9]`)** | Android  | 同步訂閱費自動帶入、依時間預選餐別、「其他項目」自訂輸入、多現金袋、滑動觸覺回饋、開發靈感 Note 與 Room `v1 → v2` 無損遷移（見 [Releases](https://github.com/Weijie0418subact/PostLedger/releases/tag/v2.0.2-aos)） |
 | **`v2.0.2` `[build9]`** | iOS  | 卡片左右滑動微小震動回饋、圓角矩形 build 版本標籤、「其他項目」即時自訂輸入（見 [Releases](https://github.com/Weijie0418subact/PostLedger/releases/tag/v2.0.2)） |
 | **`v2.0.1(beta)[build 8]`** | iOS  | 訂閱費自動帶入、依時間預選早／午／晚餐、多現金袋、主頁銀行／現金左右滑動切換與開發者備忘錄（見 [Releases](https://github.com/Weijie0418subact/PostLedger/releases/tag/v2.0.1-beta)） |
