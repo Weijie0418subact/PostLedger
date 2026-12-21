@@ -56,24 +56,49 @@ struct TransactionListView: View {
         return Calendar.current.isDate(currentWeekBounds.start, inSameDayAs: todayBounds.start)
     }
 
-    private var periodFilteredTransactions: [TransactionRecord] {
+    private var isShowingAllDatesScope: Bool {
+        onlyPendingReview || !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var outOfPeriodPendingCount: Int {
         let calendar = Calendar.current
         let targetComps = calendar.dateComponents([.year, .month], from: selectedMonthDate)
         let weekBounds = currentWeekBounds
 
         return transactions.filter { record in
-            // Exclude internal wallet-to-wallet transfer legs and transport-only (non-ledger) tickets.
-            guard record.isVisibleInLedger else { return false }
-
+            guard record.isVisibleInLedger && record.needsReview else { return false }
             switch periodMode {
             case .month:
                 let comps = calendar.dateComponents([.year, .month], from: record.date)
-                guard comps.year == targetComps.year && comps.month == targetComps.month else {
-                    return false
-                }
+                return !(comps.year == targetComps.year && comps.month == targetComps.month)
             case .week:
-                guard record.date >= weekBounds.start && record.date < weekBounds.endExclusive else {
-                    return false
+                return !(record.date >= weekBounds.start && record.date < weekBounds.endExclusive)
+            }
+        }.count
+    }
+
+    private var periodFilteredTransactions: [TransactionRecord] {
+        let calendar = Calendar.current
+        let targetComps = calendar.dateComponents([.year, .month], from: selectedMonthDate)
+        let weekBounds = currentWeekBounds
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let bypassPeriodFilter = onlyPendingReview || !query.isEmpty
+
+        return transactions.filter { record in
+            // Exclude internal wallet-to-wallet transfer legs and transport-only (non-ledger) tickets.
+            guard record.isVisibleInLedger else { return false }
+
+            if !bypassPeriodFilter {
+                switch periodMode {
+                case .month:
+                    let comps = calendar.dateComponents([.year, .month], from: record.date)
+                    guard comps.year == targetComps.year && comps.month == targetComps.month else {
+                        return false
+                    }
+                case .week:
+                    guard record.date >= weekBounds.start && record.date < weekBounds.endExclusive else {
+                        return false
+                    }
                 }
             }
 
@@ -89,7 +114,6 @@ struct TransactionListView: View {
             if let selectedKind, record.kind != selectedKind { return false }
             if onlyPendingReview && !record.needsReview { return false }
 
-            let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
             if !query.isEmpty {
                 let haystack = "\(record.categoryName) \(record.merchant) \(record.note) \(record.displayWalletBadge) \(record.rawNotificationText ?? "") \(record.linkedInvoiceNumber ?? "")"
                 if !haystack.localizedCaseInsensitiveContains(query) {
@@ -162,11 +186,17 @@ struct TransactionListView: View {
     }
 
     private var activePeriodEmptyTitle: String {
+        if onlyPendingReview {
+            return "目前沒有待確認明細"
+        }
+        if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "查無符合搜尋條件的明細"
+        }
         switch periodMode {
         case .month:
-            "\(monthTitle(selectedMonthDate)) 無符合明細"
+            return "\(monthTitle(selectedMonthDate)) 無符合明細"
         case .week:
-            "\(weekRangeTitle(bounds: currentWeekBounds)) 無符合明細"
+            return "\(weekRangeTitle(bounds: currentWeekBounds)) 無符合明細"
         }
     }
 
@@ -342,7 +372,7 @@ struct TransactionListView: View {
 
                 HStack(alignment: .lastTextBaseline) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(periodMode == .month ? "本月總消費" : "本週總消費")
+                        Text(isShowingAllDatesScope ? "篩選合計消費" : (periodMode == .month ? "本月總消費" : "本週總消費"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Text(CurrencyFormatter.format(periodTotalExpense))
@@ -352,7 +382,7 @@ struct TransactionListView: View {
 
                     Spacer()
 
-                    if periodMode == .week && !isViewingCurrentWeek {
+                    if periodMode == .week && !isViewingCurrentWeek && !isShowingAllDatesScope {
                         Button("回本週") {
                             selectedWeekAnchorDate = .now
                         }
@@ -364,7 +394,7 @@ struct TransactionListView: View {
                     Spacer()
 
                     VStack(alignment: .trailing, spacing: 2) {
-                        Text(periodMode == .month ? "本月總收入" : "本週總收入")
+                        Text(isShowingAllDatesScope ? "篩選合計收入" : (periodMode == .month ? "本月總收入" : "本週總收入"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Text(CurrencyFormatter.format(periodTotalIncome))
@@ -373,7 +403,7 @@ struct TransactionListView: View {
                     }
                 }
 
-                if periodMode == .week {
+                if periodMode == .week && !isShowingAllDatesScope {
                     weeklyDailyBreakdownStrip
                 }
             }
@@ -439,6 +469,46 @@ struct TransactionListView: View {
                 Text("\(periodFilteredTransactions.count) 筆")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+
+            if isShowingAllDatesScope {
+                HStack(spacing: 6) {
+                    Image(systemName: onlyPendingReview ? "bell.badge.fill" : "magnifyingglass")
+                        .font(.caption2)
+                        .foregroundStyle(onlyPendingReview ? .orange : themeManager.primaryColor)
+                    Text(onlyPendingReview ? "顯示全部月份／週次的待確認明細" : "跨月份全文搜尋結果（共 \(periodFilteredTransactions.count) 筆）")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+                .padding(.horizontal, 4)
+            } else if outOfPeriodPendingCount > 0 {
+                Button {
+                    withAnimation(.snappy(duration: 0.2)) {
+                        onlyPendingReview = true
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "bell.badge.fill")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                        Text("其他日期尚有 \(outOfPeriodPendingCount) 筆待確認明細")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        Text("查看全部")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.orange)
+                        Image(systemName: "chevron.right")
+                            .font(.caption2)
+                            .foregroundStyle(.orange)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(Color.orange.opacity(0.12))
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                }
+                .buttonStyle(.plain)
             }
         }
         .padding(.horizontal)

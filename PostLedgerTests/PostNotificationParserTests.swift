@@ -265,4 +265,107 @@ final class PostNotificationParserTests: XCTestCase {
         )!
         XCTAssertEqual(PostNotificationParser.matchSubscription(for: febEnd, rules: rules)?.name, "iCloud+")
     }
+
+    func testParsesROCDatesWithoutTruncatingMonthOrUsingADYear115() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = .current
+        let dec21 = cal.date(from: DateComponents(year: 2026, month: 12, day: 21, hour: 14, minute: 25))!
+
+        // 3-digit ROC date in December must NOT match "2/21 14:20" (Feb 21)
+        let rocDec = PostNotificationParser.parse(
+            title: "行動郵局帳務異動",
+            body: "您的郵局帳戶***5678於115/12/21 14:20消費扣款NT$180元，特約商店：全聯福利中心。",
+            receivedAt: dec21
+        )
+        XCTAssertNotNil(rocDec)
+        let rocDecComps = cal.dateComponents([.year, .month, .day, .hour, .minute], from: rocDec!.date)
+        XCTAssertEqual(rocDecComps.year, 2026)
+        XCTAssertEqual(rocDecComps.month, 12)
+        XCTAssertEqual(rocDecComps.day, 21)
+        XCTAssertEqual(rocDecComps.hour, 14)
+        XCTAssertEqual(rocDecComps.minute, 20)
+
+        // 3-digit ROC date in November must NOT match "1/15 09:30" (Jan 15)
+        let nov15 = cal.date(from: DateComponents(year: 2026, month: 11, day: 15, hour: 9, minute: 35))!
+        let rocNov = PostNotificationParser.parse(
+            title: "行動郵局帳務異動",
+            body: "您的郵局帳戶***5678於115/11/15 09:30消費扣款NT$95元。",
+            receivedAt: nov15
+        )
+        XCTAssertNotNil(rocNov)
+        let rocNovComps = cal.dateComponents([.year, .month, .day], from: rocNov!.date)
+        XCTAssertEqual(rocNovComps.year, 2026)
+        XCTAssertEqual(rocNovComps.month, 11)
+        XCTAssertEqual(rocNovComps.day, 15)
+
+        // 4-digit zero-padded ROC year `0115/12/21 14:20` must convert to 2026, NOT year 0115 AD
+        let paddedROC = PostNotificationParser.parse(
+            title: "行動郵局通知",
+            body: "帳戶***1234於0115/12/21 14:20轉出消費扣款NT$250元。",
+            receivedAt: dec21
+        )
+        XCTAssertNotNil(paddedROC)
+        let paddedComps = cal.dateComponents([.year, .month, .day], from: paddedROC!.date)
+        XCTAssertEqual(paddedComps.year, 2026)
+        XCTAssertEqual(paddedComps.month, 12)
+        XCTAssertEqual(paddedComps.day, 21)
+
+        // Chinese ROC format & date-only ROC format
+        let chineseROC = PostNotificationParser.parse(
+            title: "行動郵局通知",
+            body: "您於民國115年12月21日 14:15消費扣款NT$120元。",
+            receivedAt: dec21
+        )
+        XCTAssertNotNil(chineseROC)
+        let chineseComps = cal.dateComponents([.year, .month, .day, .hour, .minute], from: chineseROC!.date)
+        XCTAssertEqual(chineseComps.year, 2026)
+        XCTAssertEqual(chineseComps.month, 12)
+        XCTAssertEqual(chineseComps.day, 21)
+
+        // Promotional future date-only without time must be ignored in favor of receivedAt
+        let apr20 = cal.date(from: DateComponents(year: 2026, month: 4, day: 20, hour: 12, minute: 0))!
+        let promo = PostNotificationParser.parse(
+            title: "中國信託消費通知",
+            body: "您刷卡消費NT$150元！活動至2026/12/31止。",
+            receivedAt: apr20
+        )
+        XCTAssertNotNil(promo)
+        XCTAssertEqual(cal.component(.month, from: promo!.date), 4)
+        XCTAssertEqual(cal.component(.day, from: promo!.date), 20)
+    }
+
+    func testSanitizesInvalidShortcutTimestampAndRepairsCorruptedShortcutDates() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = .current
+        let now = cal.date(from: DateComponents(year: 2026, month: 12, day: 21, hour: 15, minute: 0))!
+
+        // Uninitialized 2001 date from Shortcuts falls back to now
+        let epoch2001 = Date(timeIntervalSinceReferenceDate: 0)
+        XCTAssertEqual(PostNotificationParser.sanitizeReceivedAt(epoch2001, now: now), now)
+
+        // Previously stored AD year 0115 gets repaired to 2026-12-21
+        let badYear115 = cal.date(from: DateComponents(year: 115, month: 12, day: 21, hour: 14, minute: 20))!
+        let repaired115 = PostNotificationParser.repairedShortcutDate(
+            currentDate: badYear115,
+            rawNotificationText: "行動郵局 帳戶***1234於0115/12/21 14:20轉出消費扣款NT$250元。",
+            createdAt: now,
+            now: now
+        )
+        XCTAssertNotNil(repaired115)
+        XCTAssertEqual(cal.component(.year, from: repaired115!), 2026)
+        XCTAssertEqual(cal.component(.month, from: repaired115!), 12)
+
+        // Previously misparsed Feb 21 from `115/12/21` gets repaired back to Dec 21
+        let badFeb21 = cal.date(from: DateComponents(year: 2026, month: 2, day: 21, hour: 14, minute: 20))!
+        let repairedFeb = PostNotificationParser.repairedShortcutDate(
+            currentDate: badFeb21,
+            rawNotificationText: "行動郵局 帳戶***1234於115/12/21 14:20消費扣款NT$180元。",
+            createdAt: now,
+            now: now
+        )
+        XCTAssertNotNil(repairedFeb)
+        XCTAssertEqual(cal.component(.year, from: repairedFeb!), 2026)
+        XCTAssertEqual(cal.component(.month, from: repairedFeb!), 12)
+        XCTAssertEqual(cal.component(.day, from: repairedFeb!), 21)
+    }
 }

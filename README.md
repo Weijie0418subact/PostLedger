@@ -9,9 +9,9 @@
 *iCloud 雲端備份與 JSON／CSV 無損匯出匯入 · 多銀行帳戶與多現金袋觸覺滑動輪播 · 郵局／中信／永豐推播與訂閱費自動帶入 · 依時段智慧預選餐別與自訂分類 · 電子票證 3D 層疊輪播 · 雙 QR 防誤判載具發票中心 · 交通四期季報與高鐵快選 · 6 款精工替代 App 圖示*
 
 <p>
-  <img src="https://img.shields.io/badge/iOS_Stable-v3.0.0_%5Bbuild10%5D-157F63?style=flat-square&logo=apple&logoColor=white" alt="iOS v3.0.0 [build10] Stable" />
+  <img src="https://img.shields.io/badge/iOS_Stable-v3.0.1_%5Bbuild11%5D-157F63?style=flat-square&logo=apple&logoColor=white" alt="iOS v3.0.1 [build11] Stable" />
   <img src="https://img.shields.io/badge/iOS_Support-18.0%2B_%EF%BD%9E_27.0%2B_%7C_Swift_6_%2B_SwiftData-0A84FF?style=flat-square" alt="iOS 18.0+ ~ 27.0+" />
-  <img src="https://img.shields.io/badge/Android-v2.0.2_%5Bbuild9%5D_%7C_Compose_%2B_Room-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android v2.0.2 [build9]" />
+  <img src="https://img.shields.io/badge/Android-v3.0.0_%5Bbuild10%5D_%7C_Compose_%2B_Room-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android v3.0.0 [build10]" />
   <img src="https://img.shields.io/badge/Banks-郵局_·_中信_·_永豐-F97316?style=flat-square" alt="Post, CTBC, SinoPac" />
 </p>
 
@@ -27,8 +27,8 @@
 
 | 平台 | 最新版本 | 定位 | 安裝檔 | 系統需求 | 安裝與升級方式 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **iOS** | **`v3.0.0` `[build10]` (Stable)** | 最新 iOS 正式穩定版 | [`PostLedger.ipa`](https://github.com/Weijie0418subact/PostLedger/releases/download/v3.0.0/PostLedger.ipa) | iOS 18.0 – iOS 27.0+ | 透過 SideStore / AltStore / LiveContainer 側載覆蓋安裝 |
-| **Android (AOS)** | **`v2.0.2` `[build9]`** | 最新 Android 正式版 | [`PostLedger-AOS-2.0.2.apk`](https://github.com/Weijie0418subact/PostLedger/releases/download/v2.0.2-aos/PostLedger-AOS-2.0.2.apk) | Android 8.0+ (API 26+) | 直接下載 APK 覆蓋安裝（允許安裝未知來源應用程式） |
+| **iOS** | **`v3.0.1` `[build11]` (Stable)** | 最新 iOS 正式穩定版 | [`PostLedger.ipa`](https://github.com/Weijie0418subact/PostLedger/releases/download/v3.0.1/PostLedger.ipa) | iOS 18.0 – iOS 27.0+ | 透過 SideStore / AltStore / LiveContainer 側載覆蓋安裝 |
+| **Android (AOS)** | **`v3.0.0` `[build10]` (Stable)** | 最新 Android 正式版 | [`PostLedger-AOS-3.0.0.apk`](https://github.com/Weijie0418subact/PostLedger/releases/download/v3.0.0-aos/PostLedger-AOS-3.0.0.apk) | Android 8.0+ (API 26+) | 直接下載 APK 覆蓋安裝（允許安裝未知來源應用程式） |
 
 > **無損升級與資料保護提醒**：
 > - **直接覆蓋升級**：若裝置已安裝舊版郵袋記帳（`v1.x`、`v2.0.x`），**請勿先刪除舊 App**，維持相同 Bundle ID（`com.postledger.app`）直接覆蓋安裝即可 100% 保留所有帳目並自動完成架構升級。
@@ -176,6 +176,7 @@ gradle -p android assembleRelease
 
 | 版本 | 平台 | 說明 |
 | :--- | :--- | :--- |
+| **`v3.0.1` `[build11]` (Stable)** | iOS | 徹底修復捷徑自動偵測銀行推播於主頁確認後在明細中找不到的問題：完整支援 3 碼／4 碼補零民國年（`115/...`、`0115/...`）與西元曆法鎖定、防範無效捷徑時間戳與促銷到期日誤抓、內建升級自動修復既有異常日期紀錄；「收支明細」待確認篩選與全文搜尋改為跨月份顯示，主頁待確認橫幅同步顯示交易日期時間（見 [Releases](https://github.com/Weijie0418subact/PostLedger/releases/tag/v3.0.1)） |
 | **`v3.0.0` `[build10]` (Stable)** | Android  | 新增 **設定 → 備份與還原**；升級紙本發票雙 QR Code 防誤判掃描與財政部左方 QR（UTF-8／Big5／Base64）／多編碼 CSV 解析；強化銀行推播解析精準度（無千分位餘額、`50嵐`/`85度C`、外幣過濾、跨年時間、標題優先防撞名、修正 `交易訊息` 與 `跨行轉出` 分類）；新增隱藏銀行／現金袋一鍵恢復顯示、錢包與自訂分類改名同步歷史明細、集中化發票與互轉手續費連動刪除、小數點精度完整保留、隱私模式遮罩強化、全站專業術語統一） |
 | **`v3.0.0` `[build10]` (Stable)** | iOS | 新增 **設定 → 備份與還原**（**iCloud 雲端備份**＋每日自動快照＋**JSON 無損匯出／匯入**＋**Excel 相容 CSV 報表**）；升級紙本發票雙 QR Code 防誤判掃描與財政部左方 QR（UTF-8／Big5／Base64）／多編碼 CSV 解析；強化銀行推播解析精準度（無千分位餘額、`50嵐`/`85度C`、外幣過濾、跨年時間、標題優先防撞名、修正 `交易訊息` 與 `跨行轉出` 分類）；新增隱藏銀行／現金袋一鍵恢復顯示、錢包與自訂分類改名同步歷史明細、集中化發票與互轉手續費連動刪除、小數點精度完整保留、隱私模式遮罩強化、全站專業術語統一，並支援 **iOS 18.0 – iOS 27.0+**（見 [Releases](https://github.com/Weijie0418subact/PostLedger/releases/tag/v3.0.0)） |
 | **`v2.0.2-aos` (`AOS v2.0.2 [build9]`)** | Android  | 同步訂閱費自動帶入、依時間預選餐別、「其他項目」自訂輸入、多現金袋、滑動觸覺回饋、開發靈感 Note 與 Room `v1 → v2` 無損遷移（見 [Releases](https://github.com/Weijie0418subact/PostLedger/releases/tag/v2.0.2-aos)） |

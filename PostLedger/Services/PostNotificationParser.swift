@@ -440,44 +440,249 @@ struct PostNotificationParser: Sendable {
         return .expense
     }
 
-    static func extractDate(from text: String, referenceDate: Date = .now) -> Date? {
-        let fullPatterns: [(String, String)] = [
-            (#"(\d{4}/\d{1,2}/\d{1,2}\s+\d{1,2}:\d{2}:\d{2})"#, "yyyy/MM/dd HH:mm:ss"),
-            (#"(\d{4}/\d{1,2}/\d{1,2}\s+\d{1,2}:\d{2})"#, "yyyy/MM/dd HH:mm"),
-            (#"(\d{4}-\d{1,2}-\d{1,2}\s+\d{1,2}:\d{2}:\d{2})"#, "yyyy-MM-dd HH:mm:ss"),
-            (#"(\d{4}-\d{1,2}-\d{1,2}\s+\d{1,2}:\d{2})"#, "yyyy-MM-dd HH:mm"),
-            (#"(\d{4}年\d{1,2}月\d{1,2}日\s*\d{1,2}:\d{2})"#, "yyyy年M月d日 HH:mm")
-        ]
+    private static func gregorianCalendar() -> Calendar {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = .current
+        return cal
+    }
 
-        for (pattern, format) in fullPatterns {
-            if let captured = firstCapture(pattern: pattern, in: text) {
-                let normalized = captured.replacingOccurrences(of: "日", with: "日 ")
-                    .replacingOccurrences(of: "  ", with: " ")
-                let formatter = DateFormatter()
-                formatter.locale = Locale(identifier: "en_US_POSIX")
-                formatter.timeZone = .current
-                formatter.dateFormat = format
-                if let date = formatter.date(from: normalized) ?? formatter.date(from: captured) {
-                    return date
+    /// Guards incoming Shortcuts `receivedAt` timestamps against invalid/uninitialized dates (e.g., 1970 or 2001).
+    static func sanitizeReceivedAt(_ date: Date?, now: Date = .now) -> Date {
+        guard let date else { return now }
+        let cal = gregorianCalendar()
+        let year = cal.component(.year, from: date)
+        let currentYear = cal.component(.year, from: now)
+        guard year >= 2020 && year <= currentYear + 1 else {
+            return now
+        }
+        // Reject timestamps unrealistically far in the future (> 1 day ahead of wall clock).
+        if date.timeIntervalSince(now) > 86400 {
+            return now
+        }
+        return date
+    }
+
+    /// Retroactively computes a repaired date for previously imported shortcut records whose date was corrupted
+    /// by ROC-year misparsing (e.g. `0115/...` -> year 0115, `115/12/21` -> `2/21`, or ROC-calendar year 3937).
+    static func repairedShortcutDate(
+        currentDate: Date,
+        rawNotificationText: String?,
+        createdAt: Date?,
+        now: Date = .now
+    ) -> Date? {
+        let cal = gregorianCalendar()
+        let currentYear = cal.component(.year, from: now)
+        let storedYear = cal.component(.year, from: currentDate)
+        let anchor = sanitizeReceivedAt(createdAt, now: now)
+
+        // Case 1: Stored year is clearly corrupted (< 2000 such as year 0115, or > currentYear + 1 such as 3937).
+        if storedYear < 2000 || storedYear > currentYear + 1 {
+            if let raw = rawNotificationText, !raw.isEmpty,
+               let reparsed = extractDate(from: raw, referenceDate: anchor) {
+                return reparsed
+            }
+            // Direct ROC year shift fallback (e.g. 0115 -> 2026) when raw text is unavailable.
+            if (100...250).contains(storedYear) {
+                var comps = cal.dateComponents([.year, .month, .day, .hour, .minute, .second], from: currentDate)
+                comps.year = storedYear + 1911
+                if let shifted = cal.date(from: comps) {
+                    return shifted
+                }
+            }
+            return anchor
+        }
+
+        // Case 2: Raw notification text parses to a different date with the fixed ROC/Gregorian parser
+        // that is strictly closer to the notification's arrival timestamp (e.g. `115/12/21` previously parsed as `2/21`).
+        if let raw = rawNotificationText, !raw.isEmpty,
+           let reparsed = extractDate(from: raw, referenceDate: anchor) {
+            let diffBetweenStoredAndReparsed = abs(reparsed.timeIntervalSince(currentDate))
+            if diffBetweenStoredAndReparsed > 86400 {
+                let storedDist = abs(currentDate.timeIntervalSince(anchor))
+                let reparsedDist = abs(reparsed.timeIntervalSince(anchor))
+                if reparsedDist + 3600 < storedDist {
+                    return reparsed
                 }
             }
         }
 
-        // CTBC & SinoPac often emit "MM/dd HH:mm" without year (e.g., "12/15 09:30").
+        return nil
+    }
+
+    private static func buildValidatedDate(
+        rawYear: Int,
+        month: Int,
+        day: Int,
+        hour: Int,
+        minute: Int,
+        second: Int = 0,
+        referenceDate: Date
+    ) -> Date? {
+        guard (1...12).contains(month),
+              (1...31).contains(day),
+              (0...23).contains(hour),
+              (0...59).contains(minute),
+              (0...59).contains(second) else {
+            return nil
+        }
+
+        let cal = gregorianCalendar()
+        let refYear = cal.component(.year, from: referenceDate)
+
+        // Normalize ROC years (3-digit `115` or 4-digit zero-padded `0115`) and 2-digit Gregorian years (`26`).
+        let normalizedYear: Int
+        if (100...250).contains(rawYear) {
+            normalizedYear = rawYear + 1911
+        } else if (20...49).contains(rawYear) {
+            normalizedYear = rawYear + 2000
+        } else {
+            normalizedYear = rawYear
+        }
+
+        guard normalizedYear >= 2000 && normalizedYear <= refYear + 1 else {
+            return nil
+        }
+
+        var comps = DateComponents()
+        comps.calendar = cal
+        comps.timeZone = .current
+        comps.year = normalizedYear
+        comps.month = month
+        comps.day = day
+        comps.hour = hour
+        comps.minute = minute
+        comps.second = second
+
+        guard let date = cal.date(from: comps) else { return nil }
+        // Verify no calendar rollover (e.g., Feb 30 rolling into March).
+        let verify = cal.dateComponents([.year, .month, .day], from: date)
+        guard verify.year == normalizedYear, verify.month == month, verify.day == day else {
+            return nil
+        }
+        return date
+    }
+
+    private static func firstIntCaptures(pattern: String, in text: String, count: Int) -> [Int?]? {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
+            return nil
+        }
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        guard let match = regex.firstMatch(in: text, options: [], range: range),
+              match.numberOfRanges > count else {
+            return nil
+        }
+        var results: [Int?] = []
+        for idx in 1...count {
+            let groupRange = match.range(at: idx)
+            if groupRange.location != NSNotFound, let swiftRange = Range(groupRange, in: text) {
+                results.append(Int(text[swiftRange]))
+            } else {
+                results.append(nil)
+            }
+        }
+        return results
+    }
+
+    static func extractDate(from text: String, referenceDate: Date = .now) -> Date? {
+        let cal = gregorianCalendar()
+        let refComps = cal.dateComponents([.year, .hour, .minute, .second], from: referenceDate)
+        let refYear = refComps.year ?? 2026
+
+        // 1. 4-digit year + time (Gregorian e.g. 2026/12/21 14:20 OR zero-padded ROC e.g. 0115/12/21 14:20)
+        let fourDigitDateTimePatterns = [
+            #"(?<!\d)(\d{4})[/\-\.](\d{1,2})[/\-\.](\d{1,2})(?:\s*\([^)]*\))?\s+(\d{1,2}):(\d{2})(?::(\d{2}))?"#,
+            #"(?<!\d)(\d{4})年\s*(\d{1,2})月\s*(\d{1,2})日(?:\s*\([^)]*\))?\s*(\d{1,2}):(\d{2})(?::(\d{2}))?"#
+        ]
+        for pattern in fourDigitDateTimePatterns {
+            if let caps = firstIntCaptures(pattern: pattern, in: text, count: 6),
+               let y = caps[0], let m = caps[1], let d = caps[2], let h = caps[3], let min = caps[4],
+               let date = buildValidatedDate(
+                   rawYear: y, month: m, day: d, hour: h, minute: min, second: caps[5] ?? 0,
+                   referenceDate: referenceDate
+               ) {
+                return date
+            }
+        }
+
+        // 2. 3-digit Taiwan ROC year + time (e.g. 115/12/21 14:20, 115-12-21 14:20:30, 115.12.21 14:20, 民國115年12月21日 14:20)
+        let rocThreeDigitDateTimePatterns = [
+            #"(?<!\d)(?:民國\s*)?(\d{3})[/\-\.](\d{1,2})[/\-\.](\d{1,2})(?:\s*\([^)]*\))?\s+(\d{1,2}):(\d{2})(?::(\d{2}))?"#,
+            #"(?<!\d)(?:民國\s*)?(\d{3})年\s*(\d{1,2})月\s*(\d{1,2})日(?:\s*\([^)]*\))?\s*(\d{1,2}):(\d{2})(?::(\d{2}))?"#
+        ]
+        for pattern in rocThreeDigitDateTimePatterns {
+            if let caps = firstIntCaptures(pattern: pattern, in: text, count: 6),
+               let y = caps[0], (100...250).contains(y),
+               let m = caps[1], let d = caps[2], let h = caps[3], let min = caps[4],
+               let date = buildValidatedDate(
+                   rawYear: y, month: m, day: d, hour: h, minute: min, second: caps[5] ?? 0,
+                   referenceDate: referenceDate
+               ) {
+                return date
+            }
+        }
+
+        // 3. 2-digit Gregorian year + time (e.g. 26/12/21 14:20)
+        let twoDigitDateTimePattern = #"(?<!\d)(\d{2})[/\-](\d{1,2})[/\-](\d{1,2})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?"#
+        if let caps = firstIntCaptures(pattern: twoDigitDateTimePattern, in: text, count: 6),
+           let y = caps[0], (20...49).contains(y),
+           let m = caps[1], let d = caps[2], let h = caps[3], let min = caps[4],
+           let date = buildValidatedDate(
+               rawYear: y, month: m, day: d, hour: h, minute: min, second: caps[5] ?? 0,
+               referenceDate: referenceDate
+           ) {
+            return date
+        }
+
+        // 4. Yearless "MM/dd HH:mm", "MM-dd HH:mm", or "M月d日 HH:mm" (CTBC / SinoPac / DAWHO).
+        // Negative lookbehind `(?<![\d/\-\.])` guarantees we never partially match inside a 3-digit ROC date.
         // Handle New Year rollover (e.g. "12/31 23:59" delivered on "01/01 00:01") by rolling back 1 year.
-        if let shortCaptured = firstCapture(pattern: #"(?<!\d[/\-])(\d{1,2}/\d{1,2}\s+\d{1,2}:\d{2})"#, in: text) {
-            let cal = Calendar.current
-            let refYear = cal.component(.year, from: referenceDate)
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.timeZone = .current
-            formatter.dateFormat = "yyyy/MM/dd HH:mm"
-            if let candidate = formatter.date(from: "\(refYear)/\(shortCaptured)") {
+        let yearlessDateTimePatterns = [
+            #"(?<![\d/\-\.])(\d{1,2})[/\-](\d{1,2})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?"#,
+            #"(?<![\d年])(\d{1,2})月\s*(\d{1,2})日\s*(\d{1,2}):(\d{2})(?::(\d{2}))?"#
+        ]
+        for pattern in yearlessDateTimePatterns {
+            if let caps = firstIntCaptures(pattern: pattern, in: text, count: 5),
+               let m = caps[0], let d = caps[1], let h = caps[2], let min = caps[3],
+               let candidate = buildValidatedDate(
+                   rawYear: refYear, month: m, day: d, hour: h, minute: min, second: caps[4] ?? 0,
+                   referenceDate: referenceDate
+               ) {
                 if candidate.timeIntervalSince(referenceDate) > 86400 * 7,
-                   let previousYearDate = formatter.date(from: "\(refYear - 1)/\(shortCaptured)") {
+                   let previousYearDate = buildValidatedDate(
+                       rawYear: refYear - 1, month: m, day: d, hour: h, minute: min, second: caps[4] ?? 0,
+                       referenceDate: referenceDate
+                   ) {
                     return previousYearDate
                 }
                 return candidate
+            }
+        }
+
+        // 5. Date-only formats without time (4-digit Gregorian/zero-padded ROC or 3-digit ROC); inherit time of day from referenceDate.
+        // Guard against promotional/expiry dates far in the future or past (> 1 day ahead or > 30 days old).
+        let dateOnlyPatterns: [(String, Bool)] = [
+            (#"(?<!\d)(\d{4})[/\-\.](\d{1,2})[/\-\.](\d{1,2})(?!\d)"#, false),
+            (#"(?<!\d)(\d{4})年\s*(\d{1,2})月\s*(\d{1,2})日"#, false),
+            (#"(?<!\d)(?:民國\s*)?(\d{3})[/\-\.](\d{1,2})[/\-\.](\d{1,2})(?!\d)"#, true),
+            (#"(?<!\d)(?:民國\s*)?(\d{3})年\s*(\d{1,2})月\s*(\d{1,2})日"#, true)
+        ]
+        for (pattern, isStrictROC) in dateOnlyPatterns {
+            if let caps = firstIntCaptures(pattern: pattern, in: text, count: 3),
+               let y = caps[0], (!isStrictROC || (100...250).contains(y)),
+               let m = caps[1], let d = caps[2],
+               let date = buildValidatedDate(
+                   rawYear: y,
+                   month: m,
+                   day: d,
+                   hour: refComps.hour ?? 12,
+                   minute: refComps.minute ?? 0,
+                   second: refComps.second ?? 0,
+                   referenceDate: referenceDate
+               ) {
+                let delta = date.timeIntervalSince(referenceDate)
+                if delta <= 86400 && delta >= -86400 * 30 {
+                    return date
+                }
             }
         }
 

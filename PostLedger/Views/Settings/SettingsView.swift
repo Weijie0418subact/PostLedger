@@ -410,9 +410,27 @@ struct ShortcutGuideAndTesterView: View {
 
     @State private var selectedBank: SupportedShortcutBank = .auto
     @State private var sampleTitle = "行動郵局通知"
-    @State private var sampleBody = "您有一筆帳號***1234轉出消費扣款新臺幣150元（台灣中油加油站），時間2026/12/11 18:30。"
+    @State private var sampleBody = "您有一筆帳號***1234轉出消費扣款新臺幣150元（台灣中油加油站），時間\(Self.todaySampleTimestamp())。"
     @State private var parseResultText: String?
     @State private var importSuccessMessage: String?
+
+    private static func todaySampleTimestamp(roc: Bool = false, shortMonthDay: Bool = false) -> String {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = .current
+        let comps = cal.dateComponents([.year, .month, .day, .hour, .minute], from: .now)
+        let y = comps.year ?? 2026
+        let m = comps.month ?? 1
+        let d = comps.day ?? 1
+        let h = comps.hour ?? 12
+        let min = comps.minute ?? 0
+        if shortMonthDay {
+            return String(format: "%02d/%02d %02d:%02d", m, d, h, min)
+        }
+        if roc {
+            return String(format: "%d/%02d/%02d %02d:%02d", y - 1911, m, d, h, min)
+        }
+        return String(format: "%04d/%02d/%02d %02d:%02d", y, m, d, h, min)
+    }
 
     var body: some View {
         Form {
@@ -489,10 +507,16 @@ struct ShortcutGuideAndTesterView: View {
             }
 
             Section("常見通知測試範本") {
-                Button("郵局：刷卡／台灣Pay 加油支出") {
+                Button("郵局：刷卡／台灣Pay 加油支出（西元年）") {
                     selectedBank = .auto
                     sampleTitle = "行動郵局帳務異動"
-                    sampleBody = "您的郵局帳戶***5678於2026/12/11 14:20台灣Pay消費扣款NT$135元，特約商店：台灣中油。"
+                    sampleBody = "您的郵局帳戶***5678於\(Self.todaySampleTimestamp())台灣Pay消費扣款NT$135元，特約商店：台灣中油。"
+                    runParsePreview()
+                }
+                Button("郵局：刷卡消費（民國年格式）") {
+                    selectedBank = .auto
+                    sampleTitle = "行動郵局帳務異動"
+                    sampleBody = "您的郵局帳戶***5678於\(Self.todaySampleTimestamp(roc: true))VISA金融卡消費扣款NT$180元，特約商店：全聯福利中心。"
                     runParsePreview()
                 }
                 Button("郵局：薪資／轉入入帳") {
@@ -504,37 +528,37 @@ struct ShortcutGuideAndTesterView: View {
                 Button("中信銀：活儲轉出（含帳戶餘額過濾）") {
                     selectedBank = .auto
                     sampleTitle = "中國信託 Home Bank"
-                    sampleBody = "您尾數1234之臺幣活儲帳戶於2026/12/15 14:20轉出TWD 1,500元，帳戶餘額TWD 25,000元。"
+                    sampleBody = "您尾數1234之臺幣活儲帳戶於\(Self.todaySampleTimestamp())轉出TWD 1,500元，帳戶餘額TWD 25,000元。"
                     runParsePreview()
                 }
                 Button("中信銀：刷卡消費通知（高鐵）") {
                     selectedBank = .auto
                     sampleTitle = "中國信託消費通知"
-                    sampleBody = "您尾號8899的中國信託卡於12/15 18:45在台灣高鐵刷卡消費NT$900元。"
+                    sampleBody = "您尾號8899的中國信託卡於\(Self.todaySampleTimestamp(shortMonthDay: true))在台灣高鐵刷卡消費NT$900元。"
                     runParsePreview()
                 }
                 Button("永豐銀：帳戶轉出（含手續費0元與餘額）") {
                     selectedBank = .auto
                     sampleTitle = "永豐銀行"
-                    sampleBody = "【永豐銀行】您帳號***5678於2026/12/15 15:30轉出TWD 2,000元，手續費0元，帳戶餘額TWD 30,000元。"
+                    sampleBody = "【永豐銀行】您帳號***5678於\(Self.todaySampleTimestamp())轉出TWD 2,000元，手續費0元，帳戶餘額TWD 30,000元。"
                     runParsePreview()
                 }
                 Button("永豐銀／DAWHO：入帳通知") {
                     selectedBank = .auto
                     sampleTitle = "DAWHO 通知"
-                    sampleBody = "【DAWHO】您的臺幣帳戶末四碼9012於12/15 11:20入帳NT$15,000元。"
+                    sampleBody = "【DAWHO】您的臺幣帳戶末四碼9012於\(Self.todaySampleTimestamp(shortMonthDay: true))入帳NT$15,000元。"
                     runParsePreview()
                 }
                 Button("永豐銀：刷卡消費（全聯）") {
                     selectedBank = .auto
                     sampleTitle = "永豐信用卡"
-                    sampleBody = "卡號末四碼4321於2026/12/15 19:05在全聯福利中心刷卡消費TWD 486元。"
+                    sampleBody = "卡號末四碼4321於\(Self.todaySampleTimestamp())在全聯福利中心刷卡消費TWD 486元。"
                     runParsePreview()
                 }
-                Button("訂閱扣款測試（12/16 扣款 260 元）") {
+                Button("訂閱扣款測試（扣款 260 元）") {
                     selectedBank = .auto
                     sampleTitle = "中國信託消費通知"
-                    sampleBody = "您尾號8899的中國信託卡於2026/12/16 09:15刷卡消費扣款NT$260元。"
+                    sampleBody = "您尾號8899的中國信託卡於\(Self.todaySampleTimestamp())刷卡消費扣款NT$260元。"
                     runParsePreview()
                 }
             }
@@ -574,6 +598,7 @@ struct ShortcutGuideAndTesterView: View {
             辨識銀行：\(parsed.detectedBank.displayName)
             辨識結果：\(parsed.kind.displayName)
             金額：\(CurrencyFormatter.format(parsed.amount))
+            交易時間：\(parsed.date.formatted(date: .numeric, time: .shortened))
             推測分類：\(matchedSub?.categoryName ?? parsed.suggestedCategory)\(parsed.isTransport && matchedSub == nil ? "（計入交通費）" : "")
             商家／摘要：\(matchedSub.map { "\($0.name) 訂閱費" } ?? parsed.merchant)
             帳號末碼：\(parsed.accountTail ?? "未偵測")\(subLine)

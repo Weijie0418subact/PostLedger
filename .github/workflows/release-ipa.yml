@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release Tag 名稱（例如 v3.0.0、v2.0.2-aos 或 v2.0.0）'
+        description: 'Release Tag 名稱（例如 v3.0.1、v3.0.0-aos 或 v3.0.0）'
         required: true
-        default: 'v3.0.0'
+        default: 'v3.0.1'
       ios_only:
         description: '僅編譯並發布 iOS IPA（略過 Android APK）'
         type: boolean
@@ -81,7 +81,7 @@ jobs:
 
   build-android:
     name: Build Android APK (AOS 3.0.0)
-    if: ${{ !(github.ref_name == 'v3.0.0' || github.ref_name == 'v2.0.2' || contains(github.ref_name, 'beta') || contains(github.ref_name, 'ios') || (github.event_name == 'workflow_dispatch' && inputs.ios_only == true)) }}
+    if: ${{ !(github.ref_name == 'v3.0.1' || github.ref_name == 'v3.0.0' || github.ref_name == 'v2.0.2' || contains(github.ref_name, 'beta') || contains(github.ref_name, 'ios') || (github.event_name == 'workflow_dispatch' && inputs.ios_only == true)) }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -177,7 +177,33 @@ jobs:
             fi
           fi
 
-          if [ "$TAG" = "v3.0.0-aos" ]; then
+          if [ "$TAG" = "v3.0.1" ]; then
+            RELEASE_TITLE="郵袋記帳 v3.0.1 [build11] (Stable)"
+            cat > release_notes.md <<'NOTES'
+          ## 郵袋記帳 PostLedger `v3.0.1 [build11]` (Stable 修復更新)
+
+          本版本為 **iOS `v3.0.1 [build11]`** 重要修復更新，徹底解決透過 **iOS 捷徑自動化** 收錄銀行推播後，在主頁確認無誤卻只有餘額變動、在「明細」與「統計」中找不到該筆消費紀錄的問題，並內建**歷史捷徑異常日期自動修復機制**。
+
+          ### 📦 下載檔案
+          | 平台 | 版本號 | 檔案名稱 | 系統需求 | 安裝方式 |
+          | :--- | :--- | :--- | :--- | :--- |
+          | **iOS (Stable)** | `v3.0.1 [build11]` | `PostLedger.ipa` | iOS 18.0 – iOS 27.0+ | 透過 SideStore / AltStore / LiveContainer 側載覆蓋安裝（直接覆蓋無損升級） |
+
+          ### 🛠️ `v3.0.1` 修復與改進重點
+          1. **徹底修復捷徑自動偵測消費在確認後「找不到明細」的根本原因**：
+             - **支援台灣民國年日期解析並鎖定西元曆法**：完整支援行動郵局／中信／永豐常見之 3 碼民國年（如 `115/12/21 14:20`、`115年12月21日`）、4 碼補零民國年（`0115/12/21`）與 2 碼年份，並強制鎖定西元曆法避免系統啟用民國曆時解析異常；徹底修復原本 `115/12/21` 誤切為 `2/21` 或 `0115` 誤判為西元 115 年導致紀錄掉出當月／當日明細的問題。
+             - **防範捷徑無效時間戳與促銷到期日誤抓**：自動過濾 Shortcuts 傳入的異常預設日期（如 1970／2001 年）與推播內無時間的未來活動截止日。
+             - **歷史異常資料自動復原**：升級開啟 `v3.0.1` 時會自動掃描先前因日期解析異常而「消失」的捷徑入帳紀錄並修復回正確交易日期，原紀錄將立即重新顯示於「收支明細」與「統計分析」。
+          2. **「收支明細」待確認與全文搜尋改為跨月份顯示**：
+             - 在「明細」開啟 **「待確認」** 篩選或輸入 **關鍵字搜尋** 時，不再受單一月份／週次限制，確保待確認清單筆數與分頁紅點完全一致，任何月份的交易皆可一秒查到。
+             - 當其他月份尚有待確認明細時，於「明細」頁上方顯示橘色提示條，一鍵切換檢視全部待確認項目。
+          3. **主頁待確認橫幅與編輯頁日期辨識度強化**：
+             - 主頁待確認橫幅新增顯示 **錢包名稱與交易日期時間**；編輯待確認紀錄時若日期非今日，主動提示確認後所屬的明細月份。
+             - 同步更新「設定 → 銀行通知捷徑設定與測試」測試範本為當日動態日期，並新增民國年測試範本與解析時間預覽。
+
+          > **iOS 無損升級提醒**：若裝置已安裝舊版郵袋記帳（`v3.0.0` / `v2.0.x` / `v1.x`），**請勿刪除舊 App**，維持相同 Bundle ID（`com.postledger.app`）直接覆蓋安裝即可無損保留所有帳目並自動修復歷史捷徑明細日期。
+          NOTES
+          elif [ "$TAG" = "v3.0.0-aos" ]; then
             RELEASE_TITLE="郵袋記帳 AOS v3.0.0 [build10] (Stable)"
             cat > release_notes.md <<'NOTES'
           ## 郵袋記帳 PostLedger Android `AOS v3.0.0 [build10]` (Stable)

@@ -318,6 +318,9 @@ struct DashboardView: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
+                            Text("\(first.displayWalletBadge) ・ \(first.date.formatted(date: .numeric, time: .shortened))")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
                         }
                         Spacer()
                         Text(maskPendingBank ? "NT$ ••••" : CurrencyFormatter.format(first.signedImpact, showSign: true))

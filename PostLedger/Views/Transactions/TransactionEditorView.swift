@@ -137,11 +137,13 @@ struct TransactionEditorView: View {
     var body: some View {
         NavigationStack {
             Form {
-                if let raw = existingTransaction?.rawNotificationText, !raw.isEmpty {
+                if existingTransaction?.needsReview == true || !(existingTransaction?.rawNotificationText ?? "").isEmpty {
                     Section("銀行原始通知內容") {
-                        Text(raw)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                        if let raw = existingTransaction?.rawNotificationText, !raw.isEmpty {
+                            Text(raw)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                         Toggle("已核對無誤（清除待確認標記）", isOn: $markReviewed)
                             .tint(themeManager.buttonColor)
                     }
@@ -197,6 +199,14 @@ struct TransactionEditorView: View {
                             .font(.title3.bold())
                     }
                     DatePicker("日期時間", selection: $date)
+                    if existingTransaction?.needsReview == true && !Calendar.current.isDateInToday(date) {
+                        Label(
+                            "此筆交易日期為 \(date.formatted(date: .numeric, time: .shortened))，確認後可於「明細」對應月份查看。",
+                            systemImage: "calendar.badge.exclamationmark"
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                    }
                 }
 
                 if kind != .reconciliation {

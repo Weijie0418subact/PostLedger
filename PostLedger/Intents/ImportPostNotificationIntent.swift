@@ -26,7 +26,7 @@ struct ImportPostNotificationIntent: AppIntent {
         let context = AppContainer.shared.modelContainer.mainContext
         AppContainer.shared.seedDefaultsIfNeeded(context: context)
 
-        let timestamp = receivedAt ?? .now
+        let timestamp = PostNotificationParser.sanitizeReceivedAt(receivedAt)
         guard let outcome = PostNotificationParser.importNotification(
             title: notificationTitle,
             body: notificationBody,

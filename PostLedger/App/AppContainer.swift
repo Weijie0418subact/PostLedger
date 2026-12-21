@@ -7,6 +7,7 @@ final class AppContainer {
     static let shared = AppContainer()
 
     private static let legacyTransferMigrationKey = "postledger.migration.v3.legacyTransfersCompleted"
+    private static let shortcutDateRepairMigrationKey = "postledger.migration.v3_0_1.repairShortcutDates"
 
     let modelContainer: ModelContainer
     private var hasSeededDefaults = false
@@ -158,6 +159,24 @@ final class AppContainer {
             WalletBalanceService.migrateLegacyTransfersIfNeeded(existingTransactions)
             if isPersistentStore {
                 UserDefaults.standard.set(true, forKey: legacyTransferMigrationKey)
+            }
+        }
+
+        // One-time v3.0.1 repair for shortcut-imported records whose dates were misparsed
+        // (e.g., ROC year `0115/...` -> AD 115, `115/12/21` -> `2/21`, or ROC-calendar year 3937).
+        let shouldRunShortcutDateRepair = !isPersistentStore || !UserDefaults.standard.bool(forKey: shortcutDateRepairMigrationKey)
+        if shouldRunShortcutDateRepair {
+            for tx in existingTransactions where tx.source == .postShortcut {
+                if let repaired = PostNotificationParser.repairedShortcutDate(
+                    currentDate: tx.date,
+                    rawNotificationText: tx.rawNotificationText,
+                    createdAt: tx.createdAt
+                ) {
+                    tx.date = repaired
+                }
+            }
+            if isPersistentStore {
+                UserDefaults.standard.set(true, forKey: shortcutDateRepairMigrationKey)
             }
         }
 
